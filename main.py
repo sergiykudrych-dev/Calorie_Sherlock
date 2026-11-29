@@ -57,7 +57,7 @@ class AccessMiddleware(BaseMiddleware):
         user = data.get("event_from_user")
         if isinstance(event, Message) and user and not user.is_bot and data.get("db"):
             try:
-                await data["db"].remember_username(user.id, user.username)
+                await data["db"].remember_username(user.id, user.username, user.full_name)
             except Exception:  # noqa: BLE001 — ник нужен только для удобства админа
                 log.exception("Не удалось сохранить username")
         if self.allowed and user and user.id not in self.allowed:
@@ -482,7 +482,7 @@ async def main() -> None:
         BotCommand(command="help", description="Как пользоваться"),
     ])
     try:
-        web_runner = await start_web(cfg, db)
+        web_runner = await start_web(cfg, db, bot)
     except OSError:  # порт занят — бот должен работать и без мини-приложения
         log.exception("Не удалось запустить веб-сервер")
         web_runner = None

@@ -122,7 +122,14 @@ def admin_kb(web_url: str = "") -> InlineKeyboardMarkup:
         [stats_btn],
         [ib("💰 Цены Premium", "adm:prices"), ib("📝 Тексты меню", "adm:texts")],
         [ib("🎁 Ссылка на Premium", "adm:gift", SUCCESS)],
-        [ib("📊 Статистика моделей", "adm:bench")],
+    ])
+
+
+def admin_entry_kb(web_url: str) -> InlineKeyboardMarkup:
+    """Что видно после кнопки «Админ»: открыть панель или вернуться."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [ib("🛠 Админ-панель", style=PRIMARY, web_app=WebAppInfo(url=web_url + "/"))],
+        [ib("← Назад", "adm:back")],
     ])
 
 

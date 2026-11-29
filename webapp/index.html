@@ -1,32 +1,90 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Calorie Sherlock — статистика</title>
+<title>Calorie Sherlock — админ</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{--bg:var(--tg-theme-bg-color,#fff);--sec:var(--tg-theme-secondary-bg-color,#f2f3f5);--tx:var(--tg-theme-text-color,#111);
---hint:var(--tg-theme-hint-color,#8a8f98);--acc:var(--tg-theme-button-color,#2f80ed);--ok:#2fa866}
-*{box-sizing:border-box}body{margin:0;background:var(--sec);color:var(--tx);font:15px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:12px 12px 28px}
-h1{font-size:19px;margin:4px 4px 12px}h2{font-size:13px;font-weight:600;color:var(--hint);text-transform:uppercase;letter-spacing:.04em;margin:18px 6px 8px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.card{background:var(--bg);border-radius:14px;padding:12px 14px}
+--hint:var(--tg-theme-hint-color,#8a8f98);--acc:var(--tg-theme-button-color,#2f80ed);--accx:var(--tg-theme-button-text-color,#fff);
+--ok:#2fa866;--bad:#e5484d;--line:color-mix(in srgb,var(--hint) 22%,transparent)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--sec);color:var(--tx);font:15px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:10px 12px 96px}
+h1{font-size:20px;margin:6px 4px 2px}.sub{color:var(--hint);font-size:13px;margin:0 4px 12px}
+h2{font-size:12.5px;font-weight:600;color:var(--hint);text-transform:uppercase;letter-spacing:.05em;margin:20px 6px 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:var(--bg);border-radius:16px;padding:13px 15px}.card+.card{margin-top:8px}.grid .card+.card{margin-top:0}
 .n{font-size:26px;font-weight:700;line-height:1.1}.l{color:var(--hint);font-size:12.5px;margin-top:2px}.s{color:var(--hint);font-size:12px;margin-top:6px}
-.row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--sec)}.row:last-child{border:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0;padding-bottom:2px}.row:first-child{padding-top:2px}
+.row .t{min-width:0}.t b{font-weight:600}.mut{color:var(--hint);font-size:12.5px}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chart{display:flex;align-items:flex-end;gap:4px;height:92px;margin-top:8px}.bar{flex:1;background:var(--acc);border-radius:4px 4px 0 0;min-height:2px;opacity:.9}
 .bar.z{opacity:.25}.axis{display:flex;gap:4px;margin-top:4px;color:var(--hint);font-size:10px}.axis span{flex:1;text-align:center}
-.tabs{display:flex;gap:6px;margin:6px 0}.tab{flex:1;text-align:center;padding:7px;border-radius:10px;background:var(--bg);color:var(--hint);font-size:13px}
-.tab.on{background:var(--acc);color:var(--tg-theme-button-text-color,#fff)}.err{padding:30px 14px;text-align:center;color:var(--hint)}
+.seg{display:flex;gap:6px;margin:6px 0 8px;overflow-x:auto}.seg div{flex:1;white-space:nowrap;text-align:center;padding:8px 10px;border-radius:11px;background:var(--bg);color:var(--hint);font-size:13px}
+.seg .on{background:var(--acc);color:var(--accx)}
+input,textarea{width:100%;background:var(--sec);color:var(--tx);border:1.5px solid transparent;border-radius:11px;padding:10px 12px;font:inherit;outline:none}
+input:focus,textarea:focus{border-color:var(--acc)}textarea{min-height:92px;resize:vertical}
+.srch{display:flex;gap:8px;align-items:center;background:var(--bg);border-radius:14px;padding:4px 6px 4px 12px}.srch input{background:none;padding:9px 4px}
+.btn{border:0;border-radius:11px;padding:10px 14px;font:inherit;font-weight:600;background:var(--sec);color:var(--tx)}
+.btn.p{background:var(--acc);color:var(--accx)}.btn.g{background:var(--ok);color:#fff}.btn.r{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
+.btn.sm{padding:7px 11px;font-size:13px}.btn:active{opacity:.7}.btn[disabled]{opacity:.5}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.btns .btn{flex:1;white-space:nowrap}
+.fl{display:flex;gap:8px;align-items:center}.fl>*{flex:1}.fl .btn{flex:0 0 auto}
+label{display:block;color:var(--hint);font-size:12.5px;margin:10px 2px 5px}
+.badge{font-size:12px;padding:3px 8px;border-radius:20px;background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);white-space:nowrap;font-weight:600}
+.badge.n0{background:var(--sec);color:var(--hint)}
+.user{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}.user:last-child{border:0}
+.err{padding:30px 14px;text-align:center;color:var(--hint)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--bg);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:5}
+nav div{flex:1;text-align:center;font-size:10.5px;color:var(--hint);padding:3px 0}nav i{display:block;font-style:normal;font-size:21px;line-height:1.2}
+nav .on{color:var(--acc);font-weight:600}
+.shade{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10;display:none}.shade.on{display:block}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-radius:22px 22px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));z-index:11;max-height:88vh;overflow:auto;transform:translateY(105%);transition:transform .22s}
+.sheet.on{transform:none}.grab{width:38px;height:4px;border-radius:3px;background:var(--line);margin:-4px auto 12px}
+.toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-90px);background:#222;color:#fff;padding:10px 16px;border-radius:12px;z-index:20;transition:transform .25s;max-width:90%;text-align:center;font-size:14px}
+.toast.on{transform:translate(-50%,0)}.toast.bad{background:var(--bad)}
+.note{color:var(--hint);font-size:12.5px;margin:8px 4px 0}a{color:var(--acc)}
 </style></head><body>
-<h1>🕵️ Calorie Sherlock</h1>
+<h1>🕵️ Calorie Sherlock</h1><div class="sub" id="sub">Админ-панель</div>
 <div id="app"><div class="err">Загрузка…</div></div>
+<nav id="nav"></nav>
+<div class="shade" id="shade" onclick="closeSheet()"></div><div class="sheet" id="sheet"></div><div class="toast" id="toast"></div>
 <script>
 const tg=window.Telegram&&Telegram.WebApp;if(tg){tg.ready();tg.expand();}
-const USD=0.013, f=n=>Number(n).toLocaleString('ru-RU'), $=s=>document.getElementById(s);
-let data,metric='analyses';
+const $=s=>document.getElementById(s), f=n=>Number(n).toLocaleString('ru-RU');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const USD=0.013;
+const TABS=[['stats','📈','Статистика'],['users','👥','Люди'],['premium','⭐','Premium'],['links','🔗','Ссылки']];
+let tab='stats',cache={},metric='analyses',uq='',cur=null,tmr;
+
+function toast(t,bad){const e=$('toast');e.textContent=t;e.className='toast on'+(bad?' bad':'');clearTimeout(e._t);e._t=setTimeout(()=>e.className='toast',2600);
+ if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred(bad?'error':'success')}
+async function api(a,b={}){
+ const r=await fetch('api/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...b,initData:tg?tg.initData:''})});
+ if(r.status===403){$('app').innerHTML='<div class="err">Нет доступа</div>';$('nav').style.display='none';throw new Error('forbidden')}
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Ошибка');return d}
+async function act(a,b,ok){try{const d=await api(a,b);if(ok)toast(ok);return d}catch(e){if(e.message!=='forbidden')toast(e.message,true);throw e}}
+function copy(t){const done=()=>toast('Скопировано');
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,()=>fb())}else fb();
+ function fb(){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');done()}catch(e){toast('Не удалось скопировать',true)}a.remove()}}
+function share(link,text){const u='https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent(text||'');
+ tg&&tg.openTelegramLink?tg.openTelegramLink(u):window.open(u,'_blank')}
+function ask(msg,yes){tg&&tg.showConfirm?tg.showConfirm(msg,ok=>ok&&yes()):(confirm(msg)&&yes())}
+const D=s=>s?new Date(s).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'}):'';
+const who=u=>u.name||(u.username?'@'+u.username:'ID '+(u.id||u.user_id));
+const nick=u=>[u.username?'@'+u.username:'',u.id||u.user_id].filter(Boolean).join(' · ');
+
+function nav(){$('nav').innerHTML=TABS.map(t=>`<div class="${t[0]==tab?'on':''}" onclick="go('${t[0]}')"><i>${t[1]}</i>${t[2]}</div>`).join('')}
+function go(t){tab=t;nav();window.scrollTo(0,0);load()}
+async function load(){
+ try{await ({stats:vStats,users:vUsers,premium:vPremium,links:vLinks})[tab]()}
+ catch(e){if(e.message!=='forbidden')$('app').innerHTML='<div class="err">Не удалось загрузить.<br><a href="#" onclick="load();return false">Повторить</a></div>'}}
+
+/* ---------- Статистика ---------- */
 const names={analyses:'Разборы',active:'Активные',new_users:'Новые',stars:'Звёзды ⭐'};
 function card(n,l,s){return `<div class="card"><div class="n">${n}</div><div class="l">${l}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
-function render(){
- const d=data,u=d.users,a=d.usage,p=d.payments,s=d.series,max=Math.max(1,...s.map(x=>x[metric]));
- const planName={m1:'1 месяц',m3:'3 месяца',y1:'Год'};
+async function vStats(){const d=await api('stats');if(tab!=='stats')return;cache.stats=d;rStats()}
+function rStats(){
+ const d=cache.stats,u=d.users,a=d.usage,p=d.payments,s=d.series,max=Math.max(1,...s.map(x=>x[metric]));
+ const pn={m1:'1 месяц',m3:'3 месяца',y1:'Год'};
  $('app').innerHTML=`
  <h2>Пользователи</h2><div class="grid">
  ${card(f(u.total),'всего',`+${f(u.d1)} за сутки · +${f(u.d7)} за 7 дней`)}
@@ -36,19 +94,115 @@ function render(){
  <h2>Доход</h2><div class="grid">
  ${card(f(p.stars_30)+' ⭐','за 30 дней','≈ $'+(p.stars_30*USD).toFixed(2)+' · '+f(p.n_30)+' оплат')}
  ${card(f(p.stars)+' ⭐','за всё время','≈ $'+(p.stars*USD).toFixed(2)+' · '+f(p.n)+' оплат')}</div>
- <div class="card" style="margin-top:8px"><div class="l">Оценка в долларах примерная (≈ $0.013 за звезду).</div>
- ${d.plans.map(x=>`<div class="row"><span>${planName[x.plan]||x.plan}</span><span>${x.n} шт · ${f(x.stars)} ⭐</span></div>`).join('')||'<div class="s">Оплат пока нет</div>'}</div>
- <h2>14 дней</h2><div class="tabs">${Object.keys(names).map(k=>`<div class="tab ${k==metric?'on':''}" onclick="metric='${k}';render()">${names[k]}</div>`).join('')}</div>
+ <div class="card" style="margin-top:8px"><div class="l" style="margin-bottom:6px">Оценка в долларах примерная (≈ $0.013 за звезду)</div>
+ ${d.plans.map(x=>`<div class="row"><span>${pn[x.plan]||esc(x.plan)}</span><span>${x.n} шт · ${f(x.stars)} ⭐</span></div>`).join('')||'<div class="s">Оплат пока нет</div>'}</div>
+ <h2>14 дней</h2><div class="seg">${Object.keys(names).map(k=>`<div class="${k==metric?'on':''}" onclick="metric='${k}';rStats()">${names[k]}</div>`).join('')}</div>
  <div class="card"><div class="l">${names[metric]} по дням · максимум ${f(max)}</div>
- <div class="chart">${s.map(x=>`<div class="bar ${x[metric]?'':'z'}" style="height:${Math.max(2,100*x[metric]/max)}%" title="${x.day}: ${x[metric]}"></div>`).join('')}</div>
- <div class="axis">${s.map(x=>`<span>${x.day.slice(8)}</span>`).join('')}</div></div>
- <div class="s" style="text-align:center;margin-top:14px"><a href="#" onclick="load();return false" style="color:var(--acc)">Обновить</a></div>`;
-}
-async function load(){
- try{const r=await fetch('api/stats',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg?tg.initData:''})});
-  if(r.status===403){$('app').innerHTML='<div class="err">Нет доступа</div>';return}
-  if(!r.ok)throw 0;data=await r.json();render()}
- catch(e){$('app').innerHTML='<div class="err">Не удалось загрузить статистику</div>'}
-}
-load();
+ <div class="chart">${s.map(x=>`<div class="bar ${x[metric]?'':'z'}" style="height:${Math.max(2,100*x[metric]/max)}%"></div>`).join('')}</div>
+ <div class="axis">${s.map(x=>`<span>${esc(x.day.slice(8))}</span>`).join('')}</div></div>
+ <div class="note" style="text-align:center"><a href="#" onclick="load();return false">Обновить</a></div>`}
+
+/* ---------- Люди ---------- */
+async function vUsers(){
+ if(tab!=='users')return;
+ $('app').innerHTML=`<div class="srch"><span>🔎</span><input id="q" placeholder="Ник, имя или ID" value="${esc(uq)}" oninput="uqIn(this.value)" autocomplete="off"></div>
+ <div class="note" id="ucount"></div><div class="card" id="ulist" style="margin-top:8px"><div class="err">Загрузка…</div></div>`;
+ await fillUsers()}
+function uqIn(v){uq=v;clearTimeout(tmr);tmr=setTimeout(fillUsers,320)}
+async function fillUsers(){
+ const d=await api('users',{q:uq});if(tab!=='users')return;cache.users=d.users;const el=$('ulist');if(!el)return;
+ const q=uq.trim().replace('@','');
+ let extra='';
+ if(/^\d{5,}$/.test(q)&&!d.users.length)extra=`<div class="user" onclick="openUser(${+q})"><div class="t"><b>ID ${q}</b><div class="mut">нет в базе — можно выдать Premium</div></div><span class="mut">›</span></div>`;
+ el.innerHTML=d.users.map((u,i)=>`<div class="user" onclick="openUser(${u.id})"><div class="t"><b class="ell">${esc(who(u))}</b><div class="mut ell">${esc(nick(u))}${u.source?' · 📣 '+esc(u.source):''}</div></div>
+  <span class="badge ${u.premium_until?'':'n0'}">${u.premium_until?'⭐ до '+D(u.premium_until):'нет'}</span></div>`).join('')+extra||'<div class="err">Никого не нашёл</div>';
+ $('ucount').textContent=uq?'Найдено: '+d.users.length:'Последние пользователи'}
+function openUser(id){
+ const u=(cache.users||[]).find(x=>x.id===id)||{id,username:null,name:null,premium_until:null};cur=u;
+ sheet(`<div class="grab"></div><div style="font-size:18px;font-weight:700">${esc(who(u))}</div>
+ <div class="mut" style="margin-top:2px">${esc(nick(u))} <a href="#" onclick="copy('${u.id}');return false">скопировать ID</a></div>
+ <div class="card" style="background:var(--sec);margin-top:12px"><div class="mut">Premium</div><div style="font-weight:700;font-size:17px" id="pst">${u.premium_until?'⭐ до '+D(u.premium_until):'нет'}</div></div>
+ <label>Выдать Premium на…</label>
+ <div class="btns" style="margin-top:0">${[3,7,30,90].map(n=>`<button class="btn g sm" onclick="grant(${n})">+${n} дн.</button>`).join('')}</div>
+ <div class="fl" style="margin-top:8px"><input id="gd" type="number" inputmode="numeric" placeholder="Своё число дней"><button class="btn p" onclick="grant(+$('gd').value)">Выдать</button></div>
+ ${u.premium_until?`<label>Забрать</label>
+ <div class="fl"><input id="rd" type="number" inputmode="numeric" placeholder="Сколько дней убрать"><button class="btn" onclick="revoke(+$('rd').value)">Убрать дни</button></div>
+ <div class="btns"><button class="btn r" onclick="revokeAll()">🚫 Забрать весь Premium</button></div>`:''}`)}
+async function grant(n){if(!(n>0))return toast('Укажи число дней',true);
+ const d=await act('grant',{id:cur.id,days:n},'Выдано +'+n+' дн.'+'');cur.premium_until=d.until;if(!d.notified)setTimeout(()=>toast('Выдано, но ему не написать (не запускал бота)'),700);afterChange()}
+async function revoke(n){if(!(n>0))return toast('Укажи число дней',true);
+ const d=await act('revoke',{id:cur.id,days:n},'Убрано '+n+' дн.');cur.premium_until=d.until;afterChange()}
+function revokeAll(){ask('Забрать весь Premium у '+who(cur)+'?',async()=>{const d=await act('revoke',{id:cur.id},'Premium снят');cur.premium_until=d.until;afterChange()})}
+function afterChange(){const i=(cache.users||[]).findIndex(x=>x.id===cur.id);if(i>=0)cache.users[i]=cur;else{(cache.users=cache.users||[]).unshift(cur)}
+ closeSheet();if(tab==='users')fillUsers()}
+
+/* ---------- Premium: цены, тексты, платежи ---------- */
+async function vPremium(){
+ const [p,t,pay]=await Promise.all([api('prices'),api('texts'),api('payments')]);if(tab!=='premium')return;cache.prem={p,t,pay};rPremium()}
+function rPremium(){
+ const {p,t,pay}=cache.prem;
+ $('app').innerHTML=`<h2>Цены (звёзды)</h2><div class="card">
+ ${p.plans.map(x=>`<div class="row"><div class="t"><b>${esc(x.title)}</b><div class="mut">${x.days} дн.${x.stars!==x.default?' · по умолчанию '+x.default:''}</div></div>
+  <div class="fl" style="flex:0 0 150px"><input type="number" inputmode="numeric" id="pr_${x.id}" value="${x.stars}"><button class="btn p sm" onclick="setPrice('${x.id}')">OK</button></div></div>`).join('')}
+ <div class="btns"><button class="btn sm" onclick="resetPrices()">Вернуть цены по умолчанию</button></div>
+ <div class="note">Допустимо от ${p.min} до ${f(p.max)} ⭐. Новая цена действует сразу.</div></div>
+ <h2>Тексты меню Premium</h2><div class="card">
+ <label>Описание над тарифами${t.custom.intro?' (изменено)':''}</label><textarea id="t_intro">${esc(t.intro)}</textarea>
+ <label>Подпись под тарифами${t.custom.footer?' (изменено)':''}</label><textarea id="t_footer">${esc(t.footer)}</textarea>
+ <div class="btns"><button class="btn p" onclick="saveText('intro')">Сохранить описание</button><button class="btn p" onclick="saveText('footer')">Сохранить подпись</button></div>
+ <div class="btns"><button class="btn sm" onclick="resetTexts()">Вернуть тексты по умолчанию</button></div>
+ <div class="note">Можно <b>&lt;b&gt;жирный&lt;/b&gt;</b>, &lt;i&gt;курсив&lt;/i&gt; и &lt;code&gt;код&lt;/code&gt;. Максимум ${t.max} знаков.</div></div>
+ <h2>Последние платежи</h2><div class="card">
+ ${pay.payments.map(x=>`<div class="row"><div class="t"><b class="ell">${esc(x.name||(x.username?'@'+x.username:'ID '+x.user_id))}</b><div class="mut">${D(x.created)} · ${x.days} дн. · ${x.stars} ⭐</div></div>
+  <button class="btn r sm" onclick="refund('${esc(x.charge_id)}',${x.stars})">↩️ Вернуть</button></div>`).join('')||'<div class="mut">Оплат пока нет</div>'}
+ ${pay.payments.length?'<div class="note">Возврат отправляет звёзды человеку обратно и убирает купленные дни.</div>':''}</div>`}
+async function setPrice(id){const d=await act('price_set',{plan:id,stars:$('pr_'+id).value},'Цена сохранена');cache.prem.p=d;rPremium()}
+function resetPrices(){ask('Вернуть цены по умолчанию?',async()=>{cache.prem.p=await act('prices_reset',{},'Цены сброшены');rPremium()})}
+async function saveText(part){cache.prem.t=await act('text_set',{part,text:$('t_'+part).value},'Сохранено');rPremium()}
+function resetTexts(){ask('Вернуть оба текста по умолчанию?',async()=>{cache.prem.t=await act('texts_reset',{},'Тексты сброшены');rPremium()})}
+function refund(id,stars){ask('Вернуть '+stars+' ⭐ и снять купленный Premium?',async()=>{cache.prem.pay=await act('refund',{charge_id:id},'Возвращено '+stars+' ⭐');rPremium()})}
+
+/* ---------- Ссылки: подарки, реклама, приглашения ---------- */
+async function vLinks(){
+ const [g,a,r]=await Promise.all([api('gifts'),api('ads'),api('ref')]);if(tab!=='links')return;cache.links={g,a,r};rLinks()}
+function rLinks(){
+ const {g,a,r}=cache.links;
+ $('app').innerHTML=`
+ <h2>📣 Рекламные ссылки</h2><div class="card">
+ <div class="mut" style="margin-bottom:6px">Отдельная ссылка на каждую рекламу — видно, сколько людей пришло, попробовало и купило.</div>
+ <div class="fl"><input id="ad_tag" placeholder="Название: tiktok1" autocapitalize="off"><input id="ad_bonus" type="number" inputmode="numeric" placeholder="Бонус, дн." style="max-width:110px"></div>
+ <div class="btns"><button class="btn p" onclick="mkAd()">Создать рекламную ссылку</button></div>
+ <div class="note">Бонус-дни необязательны: если указать, пришедший получит бесплатный Premium.</div></div>
+ ${a.ads.map(x=>`<div class="card"><div class="row" style="padding-top:0"><div class="t"><b>${esc(x.tag)}</b>${x.bonus?` <span class="badge">+${x.bonus} дн.</span>`:''}</div>
+  <div class="mut">пришло <b>${x.came}</b> · разбор <b>${x.tried}</b> · купили <b>${x.paid}</b></div></div>
+  <div class="mut ell" style="margin:6px 0">${esc(x.link)}</div>
+  <div class="btns" style="margin-top:6px"><button class="btn sm" onclick="copy('${esc(x.link)}')">Копировать</button>
+  <button class="btn sm" onclick="share('${esc(x.link)}','')">Отправить</button><button class="btn r sm" onclick="delAd('${esc(x.tag)}')">Удалить</button></div></div>`).join('')}
+ <h2>🎁 Подарок: ссылка на Premium</h2><div class="card">
+ <div class="fl"><input id="g_days" type="number" inputmode="numeric" placeholder="Дней" value="3"><input id="g_uses" type="number" inputmode="numeric" placeholder="Мест" value="1"></div>
+ <div class="btns"><button class="btn g" onclick="mkGift()">Создать ссылку-подарок</button></div>
+ <div class="note">Каждый человек активирует её один раз; «мест» — сколько всего людей смогут.</div></div>
+ ${g.gifts.map(x=>`<div class="card"><div class="row" style="padding-top:0"><div class="t"><b>${x.days} дн.</b> <span class="mut">· ${D(x.created)}</span></div>
+  <span class="badge ${x.used>=x.max?'n0':''}">${x.used} / ${x.max}</span></div>
+  <div class="mut ell" style="margin:6px 0">${esc(x.link)}</div>
+  <div class="btns" style="margin-top:6px"><button class="btn sm" onclick="copy('${esc(x.link)}')">Копировать</button>
+  <button class="btn sm" onclick="share('${esc(x.link)}','Дарю Premium в боте, который считает калории по фото еды 📸')">Отправить</button>
+  <button class="btn r sm" onclick="delGift('${esc(x.code)}')">Отключить</button></div></div>`).join('')}
+ <h2>👥 Приглашения друзей</h2><div class="card">
+ <div class="mut" style="margin-bottom:6px">Пришло по приглашениям: <b>${r.came}</b> · награды выданы: <b>${r.rewarded}</b></div>
+ <label>Дней Premium другу (0 — выключить)</label><input id="r_f" type="number" inputmode="numeric" value="${r.friend}">
+ <label>Дней Premium пригласившему</label><input id="r_i" type="number" inputmode="numeric" value="${r.inviter}">
+ <label>Награда за первых … друзей</label><input id="r_m" type="number" inputmode="numeric" value="${r.max}">
+ <div class="btns"><button class="btn p" onclick="saveRef()">Сохранить</button></div>
+ <div class="note">Пригласившему дни начисляются, когда друг пришлёт первое фото. Когда 0 и 0 — программа выключена.</div></div>`}
+async function mkAd(){const d=await act('ad_create',{tag:$('ad_tag').value,bonus:$('ad_bonus').value},'Ссылка создана');cache.links.a=d;rLinks()}
+function delAd(t){ask('Удалить ссылку «'+t+'»? Статистика по ней пропадёт, уже пришедшие останутся.',async()=>{cache.links.a=await act('ad_delete',{tag:t},'Удалено');rLinks()})}
+async function mkGift(){const d=await act('gift_create',{days:$('g_days').value,uses:$('g_uses').value},'Ссылка создана');cache.links.g={gifts:d.gifts};copy(d.link);rLinks()}
+function delGift(c){ask('Отключить эту ссылку?',async()=>{cache.links.g=await act('gift_delete',{code:c},'Отключено');rLinks()})}
+async function saveRef(){cache.links.r=await act('ref_set',{friend:$('r_f').value,inviter:$('r_i').value,max:$('r_m').value},'Сохранено');rLinks()}
+
+/* ---------- окно снизу ---------- */
+function sheet(h){$('sheet').innerHTML=h;$('shade').classList.add('on');requestAnimationFrame(()=>$('sheet').classList.add('on'))}
+function closeSheet(){$('sheet').classList.remove('on');$('shade').classList.remove('on')}
+nav();load();
 </script></body></html>

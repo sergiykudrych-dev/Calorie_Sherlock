@@ -117,3 +117,20 @@ async def cmd_refset(message: Message, command: CommandObject, db: Database, cfg
     if len(args) == 3:
         await db.set_setting("ref:max", args[2])
     await message.answer(f"✅ Другу {args[0]} дн., пригласившему {args[1]} дн., награды за первых {await ref_max(db)} друзей.")
+
+
+@router.message(Command("start", magic=F.args.startswith("ad_")))
+async def cmd_start_ad(message: Message, command: CommandObject, state: FSMContext, db: Database,
+                       cfg: Config) -> None:
+    """Человек пришёл по рекламной ссылке: запоминаем источник и (если задано) даём бонус-дни."""
+    await state.clear()
+    uid = message.from_user.id
+    admin = uid in cfg.admin_ids
+    await db.ensure_user(uid)
+    camp = await db.get_campaign(command.args[len("ad_"):])
+    if camp and await db.set_source(uid, camp["tag"]) and camp["bonus_days"] > 0:
+        await db.grant_premium(uid, camp["bonus_days"])
+        await message.answer(
+            f"🎁 Тебе <b>{camp['bonus_days']} дн. Premium</b> в подарок! Расчёт рецептов и больше разборов уже доступны.",
+            reply_markup=main_menu(admin))
+    await message.answer(WELCOME, reply_markup=main_menu(admin))

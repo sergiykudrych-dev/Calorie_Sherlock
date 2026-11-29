@@ -17,6 +17,13 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_rewarded BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS source TEXT;
+CREATE TABLE IF NOT EXISTS campaigns (
+    tag        TEXT PRIMARY KEY,
+    bonus_days INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS gifts (
     code       TEXT PRIMARY KEY,
     days       INTEGER NOT NULL,
@@ -131,34 +138,79 @@ class Database:
             "INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING", user_id
         )
 
-    async def remember_username(self, user_id: int, username: str | None) -> None:
-        """Запоминаем @username, чтобы админ мог выдать Premium по нику."""
+    async def remember_username(self, user_id: int, username: str | None, full_name: str | None = None) -> None:
+        """Запоминаем @username и имя, чтобы админ мог найти человека."""
         await self.pool.execute(
-            "INSERT INTO users (user_id, username) VALUES ($1, $2) "
-            "ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username "
-            "WHERE users.username IS DISTINCT FROM EXCLUDED.username",
-            user_id, username.lower() if username else None,
+            "INSERT INTO users (user_id, username, full_name) VALUES ($1, $2, $3) "
+            "ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username, "
+            "full_name = COALESCE(EXCLUDED.full_name, users.full_name) "
+            "WHERE users.username IS DISTINCT FROM EXCLUDED.username "
+            "OR users.full_name IS DISTINCT FROM COALESCE(EXCLUDED.full_name, users.full_name)",
+            user_id, username.lower() if username else None, (full_name or "").strip()[:80] or None,
         )
 
     async def find_user_by_username(self, username: str) -> int | None:
         return await self.pool.fetchval(
             "SELECT user_id FROM users WHERE username = $1", username.lstrip("@").lower())
 
-    async def list_users(self, query: str | None = None, limit: int = 15):
-        """Последние пользователи (или поиск по нику/ID): id, ник, Premium до, когда пришёл."""
+    async def list_users(self, query: str | None = None, limit: int = 30):
+        """Последние пользователи (или поиск по нику/имени/ID)."""
+        cols = "user_id, username, full_name, source, premium_until, created_at"
         if query:
-            q = query.lstrip("@").lower()
+            q = query.strip().lstrip("@").lower()
             if q.isdigit():
                 return await self.pool.fetch(
-                    "SELECT user_id, username, premium_until, created_at FROM users "
-                    "WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", int(q), limit)
-            like = "%" + q.replace("%", "").replace("_", "\\_") + "%"
+                    f"SELECT {cols} FROM users WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", int(q), limit)
+            like = "%" + q.replace("\\", "").replace("%", "").replace("_", "\\_") + "%"
             return await self.pool.fetch(
-                "SELECT user_id, username, premium_until, created_at FROM users "
-                "WHERE username LIKE $1 ORDER BY created_at DESC LIMIT $2", like, limit)
+                f"SELECT {cols} FROM users WHERE username LIKE $1 OR lower(full_name) LIKE $1 "
+                "ORDER BY created_at DESC LIMIT $2", like, limit)
+        return await self.pool.fetch(f"SELECT {cols} FROM users ORDER BY created_at DESC LIMIT $1", limit)
+
+    async def set_source(self, user_id: int, tag: str) -> bool:
+        """Запоминает рекламную ссылку, с которой пришёл новый человек (только если он ещё не пользовался ботом)."""
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING", user_id)
+                u = await conn.fetchrow("SELECT source, referred_by FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if u["source"] is not None or u["referred_by"] is not None:
+                    return False
+                if await conn.fetchval("SELECT 1 FROM usage WHERE user_id = $1 LIMIT 1", user_id) or \
+                        await conn.fetchval("SELECT 1 FROM payments WHERE user_id = $1 LIMIT 1", user_id):
+                    return False
+                await conn.execute("UPDATE users SET source = $2 WHERE user_id = $1", user_id, tag)
+                return True
+
+    async def create_campaign(self, tag: str, bonus_days: int) -> bool:
+        return _affected(await self.pool.execute(
+            "INSERT INTO campaigns (tag, bonus_days) VALUES ($1, $2) ON CONFLICT DO NOTHING", tag, bonus_days)) > 0
+
+    async def get_campaign(self, tag: str):
+        return await self.pool.fetchrow("SELECT * FROM campaigns WHERE tag = $1", tag)
+
+    async def delete_campaign(self, tag: str) -> bool:
+        return _affected(await self.pool.execute("DELETE FROM campaigns WHERE tag = $1", tag)) > 0
+
+    async def campaign_stats(self):
+        """По каждой рекламной ссылке: пришло / сделали разбор / купили Premium."""
         return await self.pool.fetch(
-            "SELECT user_id, username, premium_until, created_at FROM users "
-            "ORDER BY created_at DESC LIMIT $1", limit)
+            "SELECT c.tag, c.bonus_days, c.created_at, "
+            "count(u.user_id) AS came, "
+            "count(u.user_id) FILTER (WHERE EXISTS (SELECT 1 FROM usage g WHERE g.user_id = u.user_id)) AS tried, "
+            "count(u.user_id) FILTER (WHERE EXISTS (SELECT 1 FROM payments p WHERE p.user_id = u.user_id)) AS paid "
+            "FROM campaigns c LEFT JOIN users u ON u.source = c.tag "
+            "GROUP BY c.tag, c.bonus_days, c.created_at ORDER BY c.created_at DESC")
+
+    async def ref_totals(self) -> tuple[int, int]:
+        """(пришло по приглашениям, из них засчитано наград)."""
+        r = await self.pool.fetchrow(
+            "SELECT count(*) n, count(*) FILTER (WHERE ref_rewarded) ok FROM users WHERE referred_by IS NOT NULL")
+        return r["n"], r["ok"]
+
+    async def recent_payments(self, limit: int = 20):
+        return await self.pool.fetch(
+            "SELECT p.charge_id, p.user_id, p.plan, p.days, p.stars, p.created_at, u.username, u.full_name "
+            "FROM payments p LEFT JOIN users u ON u.user_id = p.user_id ORDER BY p.created_at DESC LIMIT $1", limit)
 
     async def attach_referral(self, user_id: int, inviter_id: int) -> bool:
         """Привязывает нового человека к пригласившему. Только если он ещё не пользовался ботом."""

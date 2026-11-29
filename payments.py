@@ -18,7 +18,7 @@ from common import ref_days
 from config import Config
 from db import Database
 from formatting import esc, format_bench_stats, format_stats
-from keyboards import BTN_ADMIN, BTN_PREMIUM, admin_kb, main_menu, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
+from keyboards import BTN_ADMIN, BTN_PREMIUM, admin_entry_kb, admin_kb, main_menu, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
 from premium import (
     DEFAULT_PLANS, MAX_STARS, MIN_STARS, default_plan, get_plan, make_payload, parse_payload,
     savings_percent, savings_stars, with_prices,
@@ -278,11 +278,7 @@ ADMIN_PANEL = (
     "/refund &lt;номер платежа&gt; — вернуть звёзды\n\n"
     "/refset &lt;другу&gt; &lt;пригласившему&gt; [друзей] — бонус-дни за приглашение (0 0 — выключить)\n\n"
     "<b>Статистика</b>\n"
-    "/stats — пользователи, разборы, доход (текстом)\n\n"
-    "<b>Модели</b>\n"
-    "/compare 650 — фото с такой подписью (650 = верные ккал) прогоняется через все модели\n"
-    "/benchstats — итоги сравнения\n"
-    "/benchreset — очистить статистику сравнения"
+    "/stats — пользователи, разборы, доход (текстом)"
 )
 
 
@@ -293,12 +289,25 @@ async def cmd_admin(message: Message, state: FSMContext, cfg: Config) -> None:
     if message.from_user.id not in cfg.admin_ids:
         await message.answer(ADMIN_ONLY)
         return
+    if cfg.web_url:
+        await message.answer("🛠 <b>Админ</b>\n\nВсё в одном приложении: статистика, люди и Premium, цены и тексты, "
+                             "ссылки и реклама, платежи.", reply_markup=admin_entry_kb(cfg.web_url))
+        return
     note = "" if cfg.web_url else (
         "\n\n⚠️ Мини-приложение выключено: бот не видит адрес сайта. Создай домен в Railway "
         "(Settings → Networking → Generate Domain) и, если после перезапуска так же, добавь переменную "
         "<code>WEB_URL</code> со своим адресом https://…"
     )
     await message.answer(ADMIN_PANEL + note, reply_markup=admin_kb(cfg.web_url))
+
+
+@router.callback_query(F.data == "adm:back")
+async def cb_admin_back(cb: CallbackQuery) -> None:
+    try:
+        await cb.message.delete()
+    except Exception:  # noqa: BLE001 — сообщение уже удалено или старое
+        await cb.message.edit_text("Ок 👌")
+    await cb.answer()
 
 
 @router.message(Command("stats"))

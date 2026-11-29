@@ -479,3 +479,87 @@ def test_list_users():
         await db.pool.execute("DELETE FROM users WHERE user_id = 990001")
         await db.close()
     asyncio.run(run())
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent, self.refunded = [], []
+
+    async def me(self):
+        return type("Me", (), {"username": "TestBot"})()
+
+    async def send_message(self, uid, text, **kw):
+        self.sent.append((uid, text))
+
+    async def refund_star_payment(self, user_id, telegram_payment_charge_id):
+        self.refunded.append((user_id, telegram_payment_charge_id))
+
+
+def test_admin_api():
+    import web
+
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        uid = 990100
+        for t in ("users", "payments"):
+            await db.pool.execute(f"DELETE FROM {t} WHERE user_id = $1", uid)
+        await db.pool.execute("DELETE FROM campaigns WHERE tag = 'tt1'")
+        for k in ("price:m1", "text:intro", "ref:friend", "ref:inviter", "ref:max"):
+            await db.delete_setting(k)
+        bot = FakeBot()
+        c = web.Ctx(cfg=type("C", (), {"timezone": "UTC", "premium_daily_limit": 50, "daily_limit": 5,
+                                       "escalation_mode": "off", "escalation_model": ""})(),
+                    db=db, bot=bot, admin_id=1)
+        # люди
+        await db.remember_username(uid, "TestAnna", "Анна Тест")
+        r = await web.a_users(c, {"q": "анна"})
+        assert any(u["id"] == uid for u in r["users"])
+        # premium
+        g = await web.a_grant(c, {"id": uid, "days": 10})
+        assert g["until"] and g["notified"] and bot.sent[0][0] == uid
+        r = await web.a_revoke(c, {"id": uid, "days": 4})
+        assert r["until"]
+        await web.a_revoke(c, {"id": uid})
+        try:
+            await web.a_revoke(c, {"id": uid})
+            assert False
+        except web.ApiError:
+            pass
+        try:
+            await web.a_grant(c, {"id": uid, "days": 0})
+            assert False
+        except web.ApiError:
+            pass
+        # цены
+        p = await web.a_price_set(c, {"plan": "m1", "stars": 77})
+        assert p["plans"][0]["stars"] == 77
+        p = await web.a_prices_reset(c, {})
+        assert p["plans"][0]["stars"] == p["plans"][0]["default"]
+        # тексты
+        t = await web.a_text_set(c, {"part": "intro", "text": "Привет <b>мир</b> <script> & 5 < 6"})
+        assert "&lt;script&gt;" in t["intro"] and "<b>мир</b>" in t["intro"] and t["custom"]["intro"]
+        t = await web.a_texts_reset(c, {})
+        assert not t["custom"]["intro"]
+        # реклама + подарки + рефералы
+        a = await web.a_ad_create(c, {"tag": "TT-1!", "bonus": 2})
+        assert [x["tag"] for x in a["ads"]][0] == "tt1" and a["ads"][0]["link"].endswith("start=ad_tt1")
+        assert await db.set_source(uid, "tt1") and not await db.set_source(uid, "tt1")
+        a = await web.a_ads(c, {})
+        assert a["ads"][0]["came"] == 1 and a["ads"][0]["paid"] == 0
+        await web.a_ad_delete(c, {"tag": "tt1"})
+        gc = await web.a_gift_create(c, {"days": 3, "uses": 2})
+        assert "start=gift_" in gc["link"]
+        await web.a_gift_delete(c, {"code": gc["link"].split("gift_")[1]})
+        rf = await web.a_ref_set(c, {"friend": 3, "inviter": 3, "max": 10})
+        assert rf["max"] == 10
+        # платежи и возврат
+        await db.pool.execute("INSERT INTO payments (user_id, plan, days, stars, charge_id) "
+                              "VALUES ($1, 'm1', 30, 100, 'tc-990100')", uid)
+        assert (await web.a_payments(c, {}))["payments"][0]["charge_id"] == "tc-990100"
+        r = await web.a_refund(c, {"charge_id": "tc-990100"})
+        assert bot.refunded == [(uid, "tc-990100")]
+        for t in ("users",):
+            await db.pool.execute(f"DELETE FROM {t} WHERE user_id = $1", uid)
+        await db.close()
+    asyncio.run(run())
