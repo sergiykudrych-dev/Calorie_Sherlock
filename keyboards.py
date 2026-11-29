@@ -101,6 +101,7 @@ def admin_kb(web_url: str = "") -> InlineKeyboardMarkup:
         [stats_btn],
         [InlineKeyboardButton(text="💰 Цены Premium", callback_data="adm:prices"),
          InlineKeyboardButton(text="📝 Тексты меню", callback_data="adm:texts")],
+        [InlineKeyboardButton(text="🎁 Ссылка на Premium", callback_data="adm:gift")],
         [InlineKeyboardButton(text="📊 Статистика моделей", callback_data="adm:bench")],
     ])
 

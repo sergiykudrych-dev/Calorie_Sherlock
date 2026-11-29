@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -15,7 +16,7 @@ from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 from config import Config
 from db import Database
 from formatting import esc, format_bench_stats, format_stats
-from keyboards import BTN_ADMIN, BTN_PREMIUM, admin_kb, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
+from keyboards import BTN_ADMIN, BTN_PREMIUM, admin_kb, main_menu, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
 from premium import (
     DEFAULT_PLANS, MAX_STARS, MIN_STARS, default_plan, get_plan, make_payload, parse_payload,
     savings_percent, savings_stars, with_prices,
@@ -32,6 +33,10 @@ class PriceFlow(StatesGroup):
 
 
 class TextFlow(StatesGroup):
+    value = State()
+
+
+class GiftFlow(StatesGroup):
     value = State()
 
 
@@ -261,7 +266,10 @@ ADMIN_PANEL = (
     "/prices — цены тарифов (кнопки)\n"
     "/setprice &lt;m1|m3|y1&gt; &lt;звёзд&gt; — цена одной командой\n"
     "/premiumtext — тексты меню Premium\n"
-    "/grant &lt;user_id&gt; &lt;дней&gt; — выдать Premium бесплатно\n"
+    "/grant &lt;id или @ник&gt; &lt;дней&gt; — выдать Premium бесплатно\n"
+    "/gift &lt;дней&gt; [мест] — ссылка-подарок на Premium (по умолчанию 1 место)\n"
+    "/gifts — список ссылок и сколько раз использованы\n"
+    "/delgift &lt;код&gt; — отключить ссылку\n"
     "/refund &lt;номер платежа&gt; — вернуть звёзды\n\n"
     "<b>Статистика</b>\n"
     "/stats — пользователи, разборы, доход (текстом)\n\n"
@@ -307,6 +315,10 @@ async def cb_admin(cb: CallbackQuery, state: FSMContext, db: Database, cfg: Conf
         await cb.message.answer(format_stats(await db.stats(cfg.timezone)))
     elif what == "prices":
         await send_prices(cb.message, db)
+    elif what == "gift":
+        await state.set_state(GiftFlow.value)
+        await cb.message.answer("На сколько дней и сколько человек? Напиши: <code>30</code> (одному) или "
+                                "<code>7 50</code> (7 дней, 50 человек). /cancel — отмена.")
     elif what == "texts":
         await cb.message.answer(
             "Так сейчас выглядит меню /premium:\n\n"
@@ -378,18 +390,146 @@ async def on_ptext_value(message: Message, state: FSMContext, db: Database, cfg:
 
 # ---------------------------------------------------------------- админам: выдача и возврат
 
+def parse_days(raw: str) -> int | None:
+    return int(raw) if raw.isdigit() and 1 <= int(raw) <= 3650 else None
+
+
 @router.message(Command("grant"))
-async def cmd_grant(message: Message, command: CommandObject, db: Database, cfg: Config) -> None:
-    """/grant <user_id> <дней> — выдать Premium без оплаты."""
+async def cmd_grant(message: Message, command: CommandObject, bot: Bot, db: Database, cfg: Config) -> None:
+    """/grant <user_id или @ник> <дней> — выдать Premium без оплаты."""
     if message.from_user.id not in cfg.admin_ids:
         await message.answer(ADMIN_ONLY)
         return
     args = (command.args or "").split()
-    if len(args) != 2 or not args[0].lstrip("-").isdigit() or not args[1].isdigit():
-        await message.answer("Формат: /grant <user_id> <дней>")
+    days = parse_days(args[1]) if len(args) == 2 else None
+    if days is None:
+        await message.answer("Формат: /grant &lt;id или @ник&gt; &lt;дней 1–3650&gt;\n"
+                             "Ник работает, если человек уже писал боту.")
         return
-    until = await db.grant_premium(int(args[0]), int(args[1]))
-    await message.answer(f"✅ Premium для {args[0]} до {fmt_date(until, cfg.timezone)}")
+    who = args[0]
+    if who.lstrip("-").isdigit():
+        uid = int(who)
+    else:
+        uid = await db.find_user_by_username(who)
+        if uid is None:
+            await message.answer(f"Не нашёл {esc(who)}: человек ещё не писал боту. Пришли его числовой ID "
+                                 "или создай ссылку-подарок: /gift")
+            return
+    until = await db.grant_premium(uid, days)
+    await message.answer(f"✅ Premium для {esc(who)} до {fmt_date(until, cfg.timezone)}")
+    try:  # человек узнает о подарке сразу
+        await bot.send_message(uid, f"🎁 Тебе подарили Premium на {days} дн.! Активен до "
+                                    f"<b>{fmt_date(until, cfg.timezone)}</b>. Рецепты и {cfg.premium_daily_limit} разборов в день уже доступны.")
+    except Exception:  # noqa: BLE001 — человек мог не запускать бота или заблокировать его
+        await message.answer("ℹ️ Сообщить ему не получилось (он не запускал бота), но Premium выдан.")
+
+
+# ---------------------------------------------------------------- подарки: ссылки на Premium
+
+def parse_gift_args(raw: str) -> tuple[int, int] | None:
+    """«30» или «30 5» -> (дней, мест)."""
+    parts = raw.split()
+    if not 1 <= len(parts) <= 2:
+        return None
+    days = parse_days(parts[0])
+    uses = int(parts[1]) if len(parts) == 2 and parts[1].isdigit() else (1 if len(parts) == 1 else 0)
+    return (days, uses) if days and 1 <= uses <= 1000 else None
+
+
+async def make_gift_link(bot: Bot, db: Database, admin_id: int, days: int, uses: int) -> str:
+    code = secrets.token_urlsafe(6).replace("-", "x").replace("_", "y")
+    await db.create_gift(code, days, uses, admin_id)
+    return f"https://t.me/{(await bot.me()).username}?start=gift_{code}"
+
+
+GIFT_USAGE = "Формат: /gift &lt;дней 1–3650&gt; [мест 1–1000]\nПримеры: /gift 30 — одному человеку; /gift 7 50 — на 50 человек."
+
+
+async def send_gift(message: Message, bot: Bot, db: Database, admin_id: int, raw: str) -> bool:
+    parsed = parse_gift_args(raw)
+    if not parsed:
+        await message.answer(GIFT_USAGE)
+        return False
+    days, uses = parsed
+    link = await make_gift_link(bot, db, admin_id, days, uses)
+    await message.answer(
+        f"🎁 Ссылка на Premium: <b>{days} дн.</b>, мест: <b>{uses}</b>\n\n{link}\n\n"
+        "Перешлёшь человеку — он нажмёт «Start», и Premium включится сам. Один человек может использовать ссылку один раз."
+    )
+    return True
+
+
+@router.message(Command("gift"))
+async def cmd_gift(message: Message, command: CommandObject, state: FSMContext, bot: Bot, db: Database,
+                   cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    if command.args:
+        await send_gift(message, bot, db, message.from_user.id, command.args)
+    else:
+        await state.set_state(GiftFlow.value)
+        await message.answer("На сколько дней и сколько человек? Напиши: <code>30</code> (одному) или "
+                             "<code>7 50</code> (7 дней, 50 человек). /cancel — отмена.")
+
+
+@router.message(GiftFlow.value, F.text, ~F.text.startswith("/"), ~F.text.in_(MENU_BUTTONS))
+async def on_gift_value(message: Message, state: FSMContext, bot: Bot, db: Database, cfg: Config) -> None:
+    if message.from_user.id not in cfg.admin_ids:
+        await state.clear()
+        await message.answer(ADMIN_ONLY)
+        return
+    if await send_gift(message, bot, db, message.from_user.id, message.text):
+        await state.clear()
+
+
+@router.message(Command("gifts"))
+async def cmd_gifts(message: Message, bot: Bot, db: Database, cfg: Config) -> None:
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    rows = await db.list_gifts()
+    if not rows:
+        await message.answer("Ссылок-подарков пока нет. Создать: /gift 30")
+        return
+    me = (await bot.me()).username
+    lines = ["🎁 <b>Ссылки-подарки</b> (последние 20)", ""]
+    for r in rows:
+        lines.append(f"<code>{r['code']}</code> — {r['days']} дн., использовано {r['used']}/{r['max_uses']}\n"
+                     f"https://t.me/{me}?start=gift_{r['code']}")
+    lines += ["", "Отключить: /delgift &lt;код&gt;"]
+    await message.answer("\n".join(lines), disable_web_page_preview=True)
+
+
+@router.message(Command("delgift"))
+async def cmd_delgift(message: Message, command: CommandObject, db: Database, cfg: Config) -> None:
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    code = (command.args or "").strip()
+    ok = bool(code) and await db.delete_gift(code)
+    await message.answer("🗑 Ссылка отключена. Уже выданный Premium остаётся." if ok else "Формат: /delgift &lt;код&gt;. Такого кода нет.")
+
+
+@router.message(Command("start", magic=F.args.startswith("gift_")))
+async def cmd_start_gift(message: Message, command: CommandObject, state: FSMContext, db: Database, cfg: Config) -> None:
+    """Человек перешёл по ссылке-подарку."""
+    await state.clear()
+    uid = message.from_user.id
+    await db.ensure_user(uid)
+    status, until, days = await db.redeem_gift(command.args[len("gift_"):], uid)
+    if status == "ok":
+        await message.answer(
+            f"🎁 Premium на <b>{days} дн.</b> активирован! Действует до <b>{fmt_date(until, cfg.timezone)}</b>.\n"
+            f"Теперь {cfg.premium_daily_limit} разборов в день и расчёт рецептов 🍳.\n\n"
+            "Пришли фото еды — и начнём 📸",
+            reply_markup=main_menu(uid in cfg.admin_ids),
+        )
+        return
+    text = {"already": "Ты уже использовал(а) эту ссылку 🙂", "used_up": "Эта ссылка уже закончилась.",
+            "not_found": "Такой ссылки нет или она отключена."}[status]
+    await message.answer(text + "\nПришли фото еды — и я посчитаю калории 📸", reply_markup=main_menu(uid in cfg.admin_ids))
 
 
 @router.message(Command("refund"))

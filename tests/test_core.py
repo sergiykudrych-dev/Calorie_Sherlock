@@ -389,3 +389,31 @@ def test_verify_init_data():
     assert verify_init_data(sign(5, age=100000), "123:abc") is None
     assert verify_init_data(sign(5).replace("%22id%22%3A+5", "%22id%22%3A+6"), "123:abc") is None
     assert verify_init_data("", "123:abc") is None
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
+def test_gifts_and_usernames():
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        await db.create_gift("tcode", 10, 2, 1)
+        s, until, days = await db.redeem_gift("tcode", 9001)
+        assert s == "ok" and days == 10 and until is not None
+        assert (await db.redeem_gift("tcode", 9001))[0] == "already"
+        assert (await db.redeem_gift("tcode", 9002))[0] == "ok"
+        assert (await db.redeem_gift("tcode", 9003))[0] == "used_up"
+        assert (await db.redeem_gift("nope", 9003))[0] == "not_found"
+        assert await db.delete_gift("tcode") and not await db.delete_gift("tcode")
+        await db.remember_username(9001, "Test_User")
+        assert await db.find_user_by_username("@test_user") == 9001
+        assert await db.find_user_by_username("nobody_here") is None
+        await db.close()
+
+    asyncio.run(run())
+
+
+def test_parse_gift_args():
+    from payments import parse_gift_args
+    assert parse_gift_args("30") == (30, 1) and parse_gift_args("7 50") == (7, 50)
+    for bad in ("", "0", "abc", "30 0", "30 5000", "4000", "1 2 3", "30 x"):
+        assert parse_gift_args(bad) is None

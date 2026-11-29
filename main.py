@@ -54,6 +54,11 @@ class AccessMiddleware(BaseMiddleware):
 
     async def __call__(self, handler: Callable[[Any, dict], Awaitable[Any]], event: Any, data: dict):
         user = data.get("event_from_user")
+        if isinstance(event, Message) and user and not user.is_bot and data.get("db"):
+            try:
+                await data["db"].remember_username(user.id, user.username)
+            except Exception:  # noqa: BLE001 — ник нужен только для удобства админа
+                log.exception("Не удалось сохранить username")
         if self.allowed and user and user.id not in self.allowed:
             if isinstance(event, Message):
                 await event.answer("🔒 Бот пока в закрытом тестировании.")

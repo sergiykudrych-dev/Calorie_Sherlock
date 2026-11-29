@@ -14,6 +14,21 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+CREATE TABLE IF NOT EXISTS gifts (
+    code       TEXT PRIMARY KEY,
+    days       INTEGER NOT NULL,
+    max_uses   INTEGER NOT NULL DEFAULT 1,
+    used       INTEGER NOT NULL DEFAULT 0,
+    created_by BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS gift_redemptions (
+    code    TEXT NOT NULL,
+    user_id BIGINT NOT NULL,
+    at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (code, user_id)
+);
 CREATE TABLE IF NOT EXISTS payments (
     id         BIGSERIAL PRIMARY KEY,
     user_id    BIGINT NOT NULL,
@@ -113,6 +128,45 @@ class Database:
         await self.pool.execute(
             "INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING", user_id
         )
+
+    async def remember_username(self, user_id: int, username: str | None) -> None:
+        """Запоминаем @username, чтобы админ мог выдать Premium по нику."""
+        await self.pool.execute(
+            "INSERT INTO users (user_id, username) VALUES ($1, $2) "
+            "ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username "
+            "WHERE users.username IS DISTINCT FROM EXCLUDED.username",
+            user_id, username.lower() if username else None,
+        )
+
+    async def find_user_by_username(self, username: str) -> int | None:
+        return await self.pool.fetchval(
+            "SELECT user_id FROM users WHERE username = $1", username.lstrip("@").lower())
+
+    async def create_gift(self, code: str, days: int, max_uses: int, admin_id: int) -> None:
+        await self.pool.execute(
+            "INSERT INTO gifts (code, days, max_uses, created_by) VALUES ($1, $2, $3, $4)",
+            code, days, max_uses, admin_id)
+
+    async def list_gifts(self) -> list[asyncpg.Record]:
+        return await self.pool.fetch("SELECT * FROM gifts ORDER BY created_at DESC LIMIT 20")
+
+    async def delete_gift(self, code: str) -> bool:
+        return _affected(await self.pool.execute("DELETE FROM gifts WHERE code = $1", code)) > 0
+
+    async def redeem_gift(self, code: str, user_id: int) -> tuple[str, datetime | None, int]:
+        """('ok', до_какого_числа, дней) | ('not_found'|'used_up'|'already', None, 0)."""
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                g = await conn.fetchrow("SELECT * FROM gifts WHERE code = $1 FOR UPDATE", code)
+                if not g:
+                    return "not_found", None, 0
+                if await conn.fetchval("SELECT 1 FROM gift_redemptions WHERE code = $1 AND user_id = $2", code, user_id):
+                    return "already", None, 0
+                if g["used"] >= g["max_uses"]:
+                    return "used_up", None, 0
+                await conn.execute("INSERT INTO gift_redemptions (code, user_id) VALUES ($1, $2)", code, user_id)
+                await conn.execute("UPDATE gifts SET used = used + 1 WHERE code = $1", code)
+                return "ok", await self._extend_premium(conn, user_id, g["days"]), g["days"]
 
     async def get_goal(self, user_id: int) -> int:
         val = await self.pool.fetchval("SELECT goal_kcal FROM users WHERE user_id = $1", user_id)
