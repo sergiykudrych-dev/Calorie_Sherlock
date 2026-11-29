@@ -15,19 +15,20 @@ from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, CallbackQuery, Message
+from aiogram.types import BotCommand, CallbackQuery, InaccessibleMessage, Message
 from aiogram.utils.chat_action import ChatActionSender
 
 from ai import AIClient, compress_image, scale_to_weight
 from config import Config, load_config, today_str
 from db import Database
+from payments import router as payments_router
 from formatting import (
     HELP, WELCOME, esc, format_bench_stats, format_compare, format_result,
     format_today, format_week, last_days,
 )
 from keyboards import (
     BTN_GOAL, BTN_HELP, BTN_PHOTO, BTN_TODAY,
-    confirm_clear_kb, goal_kb, main_menu, result_kb, today_kb,
+    confirm_clear_kb, goal_kb, main_menu, premium_prompt_kb, result_kb, today_kb,
 )
 
 log = logging.getLogger("sherlock")
@@ -59,6 +60,18 @@ class AccessMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
+class StaleCallbackMiddleware(BaseMiddleware):
+    """Кнопка под сообщением старше 48 часов приходит без самого сообщения — отвечать на неё нечем."""
+
+    async def __call__(self, handler: Callable[[Any, dict], Awaitable[Any]], event: Any, data: dict):
+        if isinstance(event, CallbackQuery) and (
+            event.message is None or isinstance(event.message, InaccessibleMessage)
+        ):
+            await event.answer("Сообщение устарело. Начни заново: /start", show_alert=True)
+            return None
+        return await handler(event, data)
+
+
 # ---------------------------------------------------------------- утилиты
 
 async def safe_edit(message: Message, text: str, reply_markup=None) -> None:
@@ -79,11 +92,18 @@ async def download_compressed(bot: Bot, file_id: str, max_side: int) -> bytes:
 async def check_limit(message: Message, cfg: Config, db: Database, user_id: int) -> bool:
     if user_id in cfg.admin_ids:
         return True
+    premium = await db.get_premium_until(user_id)
+    limit = cfg.premium_daily_limit if premium else cfg.daily_limit
     used = await db.get_usage(user_id, today_str(cfg.timezone))
-    if used >= cfg.daily_limit:
-        await message.answer(
-            f"⛔ На сегодня лимит исчерпан ({cfg.daily_limit} разборов). Завтра продолжим!"
-        )
+    if used >= limit:
+        if premium:
+            await message.answer(f"⛔ На сегодня лимит исчерпан ({limit} разборов). Завтра продолжим!")
+        else:
+            await message.answer(
+                f"⛔ Бесплатный лимит на сегодня исчерпан ({limit} разборов).\n"
+                f"⭐ С Premium — {cfg.premium_daily_limit} в день.",
+                reply_markup=premium_prompt_kb(),
+            )
         return False
     return True
 
@@ -463,8 +483,12 @@ async def main() -> None:
 
     bot = Bot(token=cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage(), cfg=cfg, db=db, ai=ai)
-    router.message.outer_middleware(AccessMiddleware(cfg.allowed_ids))
-    router.callback_query.outer_middleware(AccessMiddleware(cfg.allowed_ids))
+    for r in (payments_router, router):
+        r.message.outer_middleware(AccessMiddleware(cfg.allowed_ids))
+        r.callback_query.outer_middleware(AccessMiddleware(cfg.allowed_ids))
+        r.callback_query.outer_middleware(StaleCallbackMiddleware())
+    # payments_router первым: кнопка «⭐ Премиум» не должна попадать в общий обработчик текста
+    dp.include_router(payments_router)
     dp.include_router(router)
 
     await bot.set_my_commands([
@@ -472,6 +496,7 @@ async def main() -> None:
         BotCommand(command="today", description="Итог за сегодня"),
         BotCommand(command="week", description="Последние 7 дней"),
         BotCommand(command="goal", description="Дневная цель по калориям"),
+        BotCommand(command="premium", description="Premium за Telegram Stars"),
         BotCommand(command="help", description="Как пользоваться"),
     ])
     await bot.delete_webhook(drop_pending_updates=True)

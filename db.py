@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 
 import asyncpg
@@ -11,6 +11,16 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     user_id    BIGINT PRIMARY KEY,
     goal_kcal  INTEGER NOT NULL DEFAULT 2000,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS payments (
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL,
+    plan       TEXT NOT NULL,
+    days       INTEGER NOT NULL,
+    stars      INTEGER NOT NULL,
+    charge_id  TEXT NOT NULL UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS analyses (
@@ -223,3 +233,58 @@ class Database:
     async def clear_benchmarks(self, user_id: int) -> int:
         status = await self.pool.execute("DELETE FROM benchmarks WHERE user_id = $1", user_id)
         return _affected(status)
+
+    # --- Premium ---
+    async def get_premium_until(self, user_id: int) -> datetime | None:
+        """Дата окончания Premium или None, если подписки нет / она истекла."""
+        val = await self.pool.fetchval("SELECT premium_until FROM users WHERE user_id = $1", user_id)
+        return val if val and val > datetime.now(timezone.utc) else None
+
+    # Срок считаем в часах: «дни» в Postgres календарные и зависят от часового пояса сервера (переход на зимнее время).
+    async def _extend_premium(self, conn: asyncpg.Connection, user_id: int, days: int) -> datetime:
+        return await conn.fetchval(
+            "INSERT INTO users (user_id, premium_until) VALUES ($1, now() + make_interval(hours => $2::int * 24)) "
+            "ON CONFLICT (user_id) DO UPDATE SET premium_until = "
+            "GREATEST(COALESCE(users.premium_until, now()), now()) + make_interval(hours => $2::int * 24) "
+            "RETURNING premium_until",
+            user_id, days,
+        )
+
+    async def add_payment(
+        self, user_id: int, plan: str, days: int, stars: int, charge_id: str
+    ) -> datetime | None:
+        """Записывает оплату и продлевает Premium. None, если этот платёж уже учтён (повторная доставка)."""
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                inserted = await conn.fetchval(
+                    "INSERT INTO payments (user_id, plan, days, stars, charge_id) "
+                    "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (charge_id) DO NOTHING RETURNING id",
+                    user_id, plan, days, stars, charge_id,
+                )
+                if inserted is None:
+                    return None
+                return await self._extend_premium(conn, user_id, days)
+
+    async def grant_premium(self, user_id: int, days: int) -> datetime:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                return await self._extend_premium(conn, user_id, days)
+
+    async def get_payment(self, charge_id: str) -> asyncpg.Record | None:
+        return await self.pool.fetchrow("SELECT * FROM payments WHERE charge_id = $1", charge_id)
+
+    async def revoke_payment(self, charge_id: str) -> bool:
+        """После возврата звёзд: удаляет платёж и снимает купленные дни."""
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    "DELETE FROM payments WHERE charge_id = $1 RETURNING user_id, days", charge_id
+                )
+                if not row:
+                    return False
+                await conn.execute(
+                    "UPDATE users SET premium_until = GREATEST(now(), premium_until - make_interval(hours => $2::int * 24)) "
+                    "WHERE user_id = $1",
+                    row["user_id"], row["days"],
+                )
+                return True

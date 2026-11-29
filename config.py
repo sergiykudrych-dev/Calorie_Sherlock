@@ -29,11 +29,13 @@ class Config:
     compare_models: tuple[str, ...]
     confidence_threshold: float
     daily_limit: int
+    premium_daily_limit: int
     admin_ids: frozenset[int]
     allowed_ids: frozenset[int]
     database_url: str
     timezone: str
     image_max_side: int
+    support_contact: str
 
 
 def load_config() -> Config:
@@ -63,12 +65,14 @@ def load_config() -> Config:
         compare_models=compare,
         confidence_threshold=float(os.getenv("CONFIDENCE_THRESHOLD", "0.55")),
         daily_limit=int(os.getenv("DAILY_LIMIT", "5")),
+        premium_daily_limit=int(os.getenv("PREMIUM_DAILY_LIMIT", "50")),
         admin_ids=admins,
         # Если список непустой, бот отвечает только этим людям (и админам).
         allowed_ids=(allowed | admins) if allowed else frozenset(),
         database_url=os.environ["DATABASE_URL"],
         timezone=os.getenv("TZ_NAME", "UTC"),
         image_max_side=int(os.getenv("IMAGE_MAX_SIDE", "1024")),
+        support_contact=os.getenv("SUPPORT_CONTACT", "").strip(),
     )
 
 

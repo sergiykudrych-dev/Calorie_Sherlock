@@ -7,6 +7,7 @@ BTN_PHOTO = "📸 Фото еды"
 BTN_TODAY = "📊 Сегодня"
 BTN_GOAL = "🎯 Цель"
 BTN_HELP = "❓ Помощь"
+BTN_PREMIUM = "⭐ Премиум"
 
 
 def main_menu() -> ReplyKeyboardMarkup:
@@ -14,7 +15,7 @@ def main_menu() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text=BTN_PHOTO)],
             [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_GOAL)],
-            [KeyboardButton(text=BTN_HELP)],
+            [KeyboardButton(text=BTN_PREMIUM), KeyboardButton(text=BTN_HELP)],
         ],
         resize_keyboard=True,
         input_field_placeholder="Пришли фото еды 📸 или опиши словами",
@@ -53,4 +54,22 @@ def goal_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=str(p), callback_data=f"goal:{p}") for p in presets],
         [InlineKeyboardButton(text="✍️ Ввести своё", callback_data="goal:custom")],
+    ])
+
+
+def premium_kb() -> InlineKeyboardMarkup:
+    from premium import PLANS, savings_percent
+
+    rows = []
+    for p in PLANS:
+        label = f"{p.title} — {p.stars} ⭐"
+        if p.months > 1:
+            label += f" (−{savings_percent(p)}%)"
+        rows.append([InlineKeyboardButton(text=label, callback_data=f"buy:{p.id}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def premium_prompt_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⭐ Premium — больше разборов", callback_data="premium")]
     ])

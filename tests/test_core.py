@@ -9,8 +9,18 @@ import pytest
 from PIL import Image
 
 from ai import compress_image, parse_result, scale_to_weight
+from config import Config
 from db import Database
 from formatting import format_result, format_today, progress_bar
+
+
+def make_cfg(**over):
+    base = dict(bot_token="t", anthropic_api_key="k", model="claude-haiku-5-5", escalation_model="",
+                compare_models=("claude-haiku-5-5",), confidence_threshold=0.55, daily_limit=5,
+                premium_daily_limit=50, admin_ids=frozenset(), allowed_ids=frozenset(),
+                database_url="postgresql://x", timezone="UTC", image_max_side=1024, support_contact="")
+    return Config(**{**base, **over})
+
 
 GOOD = """Вот ответ:
 {"is_food": true, "dish": "Паста <b>", "items": [
@@ -110,9 +120,8 @@ def test_db_flow():
 def test_ask_disables_thinking_for_haiku_and_has_room_for_answer():
     from types import SimpleNamespace as NS
     from ai import AIClient
-    from config import Config
 
-    cfg = Config("t", "k", "claude-haiku-5-5", "", ("claude-haiku-5-5",), 0.55, 20, frozenset(), frozenset(), "postgresql://x", "UTC", 1024)
+    cfg = make_cfg()
     calls = []
 
     async def fake_create(**kw):
@@ -138,11 +147,9 @@ def test_estimate_cost():
 def test_compare_collects_errors_and_formats():
     from types import SimpleNamespace as NS
     from ai import AIClient
-    from config import Config
     from formatting import format_compare
 
-    cfg = Config("t", "k", "claude-haiku-5-5", "claude-sonnet-5-5", ("claude-haiku-5-5", "claude-sonnet-5-5"),
-                 0.55, 20, frozenset(), frozenset(), "postgresql://x", "UTC", 1024)
+    cfg = make_cfg(escalation_model="claude-sonnet-5-5", compare_models=("claude-haiku-5-5", "claude-sonnet-5-5"))
 
     async def fake_create(**kw):
         if kw["model"] == "claude-sonnet-5-5":
@@ -175,6 +182,48 @@ def test_bench_stats():
         assert round(rows["b"]["mape"]) == 0 and round(rows["b"]["bias"]) == 0
         assert [r["model"] for r in await db.bench_stats(1)][0] == "b"  # лучшие сверху
         assert await db.clear_benchmarks(1) == 3
+        await db.close()
+
+    asyncio.run(run())
+
+
+def test_plans_savings():
+    from premium import PLANS, per_month, savings_percent, savings_stars
+    m1, m3, y1 = PLANS
+    assert (m1.stars, m3.stars, y1.stars) == (100, 250, 500)
+    assert (savings_stars(m1), savings_stars(m3), savings_stars(y1)) == (0, 50, 700)
+    assert (savings_percent(m3), savings_percent(y1)) == (17, 58)
+    assert (per_month(m1), per_month(m3), per_month(y1)) == (100, 83, 42)
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
+def test_premium_db():
+    from datetime import datetime, timedelta, timezone
+
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        async with db.pool.acquire() as c:
+            await c.execute("TRUNCATE users, payments")
+        uid = 9_000_000_001
+        assert await db.get_premium_until(uid) is None
+
+        u1 = await db.add_payment(uid, "m1", 30, 100, "chg-1")
+        assert abs((u1 - datetime.now(timezone.utc)) - timedelta(days=30)) < timedelta(minutes=1)
+        assert await db.add_payment(uid, "m1", 30, 100, "chg-1") is None  # повторная доставка
+        u2 = await db.add_payment(uid, "m3", 90, 250, "chg-2")             # срок складывается
+        assert abs((u2 - u1) - timedelta(days=90)) < timedelta(seconds=5)
+        assert await db.get_premium_until(uid) is not None
+
+        assert await db.revoke_payment("chg-2") is True
+        assert await db.revoke_payment("chg-2") is False
+        assert abs((await db.get_premium_until(uid) - u1)) < timedelta(seconds=5)
+
+        g = await db.grant_premium(uid + 1, 7)
+        assert g > datetime.now(timezone.utc)
+        async with db.pool.acquire() as c:
+            await c.execute("UPDATE users SET premium_until = now() - interval '1 day'")
+        assert await db.get_premium_until(uid) is None  # истёк
         await db.close()
 
     asyncio.run(run())
