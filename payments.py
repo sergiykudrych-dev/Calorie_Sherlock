@@ -14,8 +14,8 @@ from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 
 from config import Config
 from db import Database
-from formatting import esc
-from keyboards import BTN_PREMIUM, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
+from formatting import esc, format_bench_stats
+from keyboards import BTN_ADMIN, BTN_PREMIUM, admin_kb, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
 from premium import (
     DEFAULT_PLANS, MAX_STARS, MIN_STARS, default_plan, get_plan, make_payload, parse_payload,
     savings_percent, savings_stars, with_prices,
@@ -251,6 +251,54 @@ async def cmd_setprice(message: Message, command: CommandObject, db: Database, c
         return
     await db.set_price(args[0], int(args[1]))
     await send_prices(message, db)
+
+
+# ---------------------------------------------------------------- админ-панель
+
+ADMIN_PANEL = (
+    "🛠 <b>Админ-панель</b>\n\n"
+    "<b>Premium</b>\n"
+    "/prices — цены тарифов (кнопки)\n"
+    "/setprice &lt;m1|m3|y1&gt; &lt;звёзд&gt; — цена одной командой\n"
+    "/premiumtext — тексты меню Premium\n"
+    "/grant &lt;user_id&gt; &lt;дней&gt; — выдать Premium бесплатно\n"
+    "/refund &lt;номер платежа&gt; — вернуть звёзды\n\n"
+    "<b>Модели</b>\n"
+    "/compare 650 — фото с такой подписью (650 = верные ккал) прогоняется через все модели\n"
+    "/benchstats — итоги сравнения\n"
+    "/benchreset — очистить статистику сравнения"
+)
+
+
+@router.message(Command("admin"))
+@router.message(F.text == BTN_ADMIN)
+async def cmd_admin(message: Message, state: FSMContext, cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    await message.answer(ADMIN_PANEL, reply_markup=admin_kb())
+
+
+@router.callback_query(F.data.startswith("adm:"))
+async def cb_admin(cb: CallbackQuery, state: FSMContext, db: Database, cfg: Config) -> None:
+    if cb.from_user.id not in cfg.admin_ids:
+        await cb.answer("Нет такой команды", show_alert=True)
+        return
+    await state.clear()
+    what = cb.data.split(":", 1)[1]
+    if what == "prices":
+        await send_prices(cb.message, db)
+    elif what == "texts":
+        await cb.message.answer(
+            "Так сейчас выглядит меню /premium:\n\n"
+            + premium_text(cfg, None, await load_plans(db), await db.get_setting("text:intro"),
+                           await db.get_setting("text:footer")),
+            reply_markup=premium_text_kb(),
+        )
+    elif what == "bench":
+        await cb.message.answer(format_bench_stats(await db.bench_stats(cb.from_user.id)))
+    await cb.answer()
 
 
 # ---------------------------------------------------------------- админам: тексты меню

@@ -119,23 +119,23 @@ async def render_today(db: Database, cfg: Config, user_id: int):
 # ---------------------------------------------------------------- команды и меню
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext, db: Database) -> None:
+async def cmd_start(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
     await state.clear()
     await db.ensure_user(message.from_user.id)
-    await message.answer(WELCOME, reply_markup=main_menu())
+    await message.answer(WELCOME, reply_markup=main_menu(message.from_user.id in cfg.admin_ids))
 
 
 @router.message(Command("help"))
 @router.message(F.text == BTN_HELP)
-async def cmd_help(message: Message, state: FSMContext) -> None:
+async def cmd_help(message: Message, state: FSMContext, cfg: Config) -> None:
     await state.clear()
-    await message.answer(HELP, reply_markup=main_menu())
+    await message.answer(HELP, reply_markup=main_menu(message.from_user.id in cfg.admin_ids))
 
 
 @router.message(Command("cancel"))
-async def cmd_cancel(message: Message, state: FSMContext) -> None:
+async def cmd_cancel(message: Message, state: FSMContext, cfg: Config) -> None:
     await state.clear()
-    await message.answer("Ок, отменил.", reply_markup=main_menu())
+    await message.answer("Ок, отменил.", reply_markup=main_menu(message.from_user.id in cfg.admin_ids))
 
 
 @router.message(F.text == BTN_PHOTO)
@@ -328,7 +328,7 @@ async def on_fix(
 
 
 @router.message(Flow.goal, F.text)
-async def on_goal_text(message: Message, state: FSMContext, db: Database) -> None:
+async def on_goal_text(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
     m = re.search(r"\d+", message.text)
     goal = int(m.group()) if m else 0
     if not 800 <= goal <= 6000:
@@ -336,7 +336,7 @@ async def on_goal_text(message: Message, state: FSMContext, db: Database) -> Non
         return
     await db.set_goal(message.from_user.id, goal)
     await state.clear()
-    await message.answer(f"🎯 Цель установлена: <b>{goal} ккал</b> в день.", reply_markup=main_menu())
+    await message.answer(f"🎯 Цель установлена: <b>{goal} ккал</b> в день.", reply_markup=main_menu(message.from_user.id in cfg.admin_ids))
 
 
 # ---------------------------------------------------------------- сравнение моделей (только админы)

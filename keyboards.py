@@ -9,16 +9,20 @@ BTN_GOAL = "🎯 Цель"
 BTN_HELP = "❓ Помощь"
 BTN_PREMIUM = "⭐ Премиум"
 BTN_RECIPE = "🍳 Рецепт"
-MENU_BUTTONS = frozenset({BTN_PHOTO, BTN_TODAY, BTN_GOAL, BTN_HELP, BTN_PREMIUM, BTN_RECIPE})
+BTN_ADMIN = "🛠 Админ"
+MENU_BUTTONS = frozenset({BTN_PHOTO, BTN_TODAY, BTN_GOAL, BTN_HELP, BTN_PREMIUM, BTN_RECIPE, BTN_ADMIN})
 
 
-def main_menu() -> ReplyKeyboardMarkup:
+def main_menu(admin: bool = False) -> ReplyKeyboardMarkup:
+    rows = [
+        [KeyboardButton(text=BTN_PHOTO), KeyboardButton(text=BTN_RECIPE)],
+        [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_GOAL)],
+        [KeyboardButton(text=BTN_PREMIUM), KeyboardButton(text=BTN_HELP)],
+    ]
+    if admin:
+        rows.append([KeyboardButton(text=BTN_ADMIN)])
     return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=BTN_PHOTO), KeyboardButton(text=BTN_RECIPE)],
-            [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_GOAL)],
-            [KeyboardButton(text=BTN_PREMIUM), KeyboardButton(text=BTN_HELP)],
-        ],
+        keyboard=rows,
         resize_keyboard=True,
         input_field_placeholder="Пришли фото еды 📸 или опиши словами",
     )
@@ -85,6 +89,14 @@ def premium_text_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="✏️ Описание (над тарифами)", callback_data="ptext:intro")],
         [InlineKeyboardButton(text="✏️ Подпись (под тарифами)", callback_data="ptext:footer")],
         [InlineKeyboardButton(text="↩️ Вернуть тексты по умолчанию", callback_data="ptext_reset")],
+    ])
+
+
+def admin_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💰 Цены Premium", callback_data="adm:prices"),
+         InlineKeyboardButton(text="📝 Тексты меню", callback_data="adm:texts")],
+        [InlineKeyboardButton(text="📊 Статистика моделей", callback_data="adm:bench")],
     ])
 
 
