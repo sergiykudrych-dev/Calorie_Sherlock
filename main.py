@@ -93,9 +93,23 @@ async def analyze_and_reply(
     try:
         async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
             result = await ai.analyze(image=image, text=text)
-    except Exception:
+    except Exception as e:
         log.exception("Ошибка анализа")
-        await status.edit_text("😵 Не получилось разобрать блюдо. Попробуй ещё раз чуть позже.")
+        hints = {
+            "AuthenticationError": "неверный ключ ANTHROPIC_API_KEY",
+            "PermissionDeniedError": "у ключа нет доступа к модели",
+            "NotFoundError": "модель не найдена — проверь AI_MODEL",
+            "RateLimitError": "слишком много запросов, подожди минуту",
+            "BadRequestError": "запрос отклонён (часто — нет баланса на аккаунте Anthropic)",
+            "ValueError": "модель вернула ответ в неожиданном формате",
+            "JSONDecodeError": "модель вернула ответ в неожиданном формате",
+        }
+        name = type(e).__name__
+        reason = hints.get(name, "см. логи")
+        await status.edit_text(
+            "😵 Не получилось разобрать блюдо. Попробуй ещё раз чуть позже.\n"
+            f"<i>Код: {esc(name)} — {reason}</i>"
+        )
         return
 
     await db.add_usage(user_id, today_str(cfg.timezone))
