@@ -132,9 +132,12 @@ def premium_prompt_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def recipe_kb(recipe_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def recipe_kb(recipe_id: int, gift: tuple[str, int] | None = None) -> InlineKeyboardMarkup:
+    rows = [
         [ib("✅ Съел(а) — в дневник", f"re:{recipe_id}", SUCCESS)],
         [ib("⚖️ Вес готового", f"rc:{recipe_id}"), ib("🍽 Порции", f"rp:{recipe_id}")],
-        [ib("🗑 Отмена", f"rx:{recipe_id}", DANGER)],
-    ])
+    ]
+    if gift:
+        rows.append([InlineKeyboardButton(text=f"🎁 Подарить другу {gift[1]} дн. Premium", url=gift[0])])
+    rows.append([ib("🗑 Отмена", f"rx:{recipe_id}", DANGER)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)

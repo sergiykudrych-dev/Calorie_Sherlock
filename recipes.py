@@ -17,6 +17,7 @@ from config import Config, today_str
 from db import Database
 from formatting import format_recipe
 from keyboards import BTN_RECIPE, MENU_BUTTONS, recipe_kb
+from referrals import gift_button
 from recipe import eaten, set_cooked_weight, set_servings
 
 log = logging.getLogger("sherlock.recipe")
@@ -38,6 +39,10 @@ PROMPT = (
     "Пример:\n<i>курица 500 г, рис 300 г, морковь 150 г, масло 40 г, вода 600 мл</i>\n\n"
     "Если уже знаешь, сколько вышло готового, допиши: «вышло 1500 г»."
 )
+
+
+async def _kb(message: Message, db: Database, recipe_id: int):
+    return recipe_kb(recipe_id, await gift_button(message.bot, db, message.chat.id))
 
 
 async def run_recipe(
@@ -63,7 +68,7 @@ async def run_recipe(
         )
         return
     recipe_id = await db.save_analysis(user_id, file_id, recipe)
-    await status.edit_text(format_recipe(recipe), reply_markup=recipe_kb(recipe_id))
+    await status.edit_text(format_recipe(recipe), reply_markup=await _kb(message, db, recipe_id))
 
 
 # ---------------------------------------------------------------- вход в режим
@@ -202,7 +207,7 @@ async def on_cooked(message: Message, state: FSMContext, db: Database) -> None:
         return
     updated = set_cooked_weight(row["data"], grams)
     await db.update_analysis(recipe_id, updated)
-    await message.answer(format_recipe(updated), reply_markup=recipe_kb(recipe_id))
+    await message.answer(format_recipe(updated), reply_markup=await _kb(message, db, recipe_id))
 
 
 @router.message(RecipeFlow.portions, *PLAIN_TEXT)
@@ -219,7 +224,7 @@ async def on_portions(message: Message, state: FSMContext, db: Database) -> None
         return
     updated = set_servings(row["data"], round(n))
     await db.update_analysis(recipe_id, updated)
-    await message.answer(format_recipe(updated), reply_markup=recipe_kb(recipe_id))
+    await message.answer(format_recipe(updated), reply_markup=await _kb(message, db, recipe_id))
 
 
 @router.message(RecipeFlow.eaten, *PLAIN_TEXT)
