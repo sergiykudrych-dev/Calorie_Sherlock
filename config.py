@@ -54,7 +54,7 @@ def load_config() -> Config:
         # Пустое значение отключает эскалацию.
         escalation_model=os.getenv("AI_ESCALATION_MODEL", "claude-sonnet-5-5"),
         confidence_threshold=float(os.getenv("CONFIDENCE_THRESHOLD", "0.55")),
-        daily_limit=int(os.getenv("DAILY_LIMIT", "20")),
+        daily_limit=int(os.getenv("DAILY_LIMIT", "5")),
         admin_ids=admins,
         # Если список непустой, бот отвечает только этим людям (и админам).
         allowed_ids=(allowed | admins) if allowed else frozenset(),
