@@ -88,7 +88,7 @@ def explain_error(e: Exception) -> str:
 
 REF_DEFAULT_FRIEND = 3     # дней Premium тому, кто пришёл по ссылке
 REF_DEFAULT_INVITER = 3    # дней Premium пригласившему (после первого разбора друга)
-REF_MAX_REWARDS = 30       # потолок наград на одного пригласившего
+REF_MAX_REWARDS = 10       # потолок наград на одного пригласившего (меняется командой /refset)
 
 
 async def ref_days(db: Database) -> tuple[int, int]:
@@ -98,11 +98,16 @@ async def ref_days(db: Database) -> tuple[int, int]:
     return (int(f) if f is not None else REF_DEFAULT_FRIEND, int(i) if i is not None else REF_DEFAULT_INVITER)
 
 
+async def ref_max(db: Database) -> int:
+    v = await db.get_setting("ref:max")
+    return int(v) if v is not None else REF_MAX_REWARDS
+
+
 async def reward_referrer(bot: Bot, db: Database, cfg: Config, user_id: int) -> None:
     """Вызывать после каждого засчитанного разбора: при первом — начислит награду пригласившему."""
     try:
         _, inviter_days = await ref_days(db)
-        inviter = await db.claim_referral_reward(user_id, inviter_days, REF_MAX_REWARDS)
+        inviter = await db.claim_referral_reward(user_id, inviter_days, await ref_max(db))
         if inviter:
             await bot.send_message(
                 inviter, f"🎉 Твой друг попробовал бота — тебе <b>+{inviter_days} дн. Premium</b>! "

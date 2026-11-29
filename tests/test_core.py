@@ -396,6 +396,9 @@ def test_gifts_and_usernames():
     async def run():
         db = Database(TEST_DSN)
         await db.connect()
+        await db.pool.execute("DELETE FROM gifts WHERE code = 'tcode'")
+        await db.pool.execute("DELETE FROM gift_redemptions WHERE code = 'tcode'")
+        await db.pool.execute("UPDATE users SET username = NULL WHERE username = 'test_user'")
         await db.create_gift("tcode", 10, 2, 1)
         s, until, days = await db.redeem_gift("tcode", 9001)
         assert s == "ok" and days == 10 and until is not None
@@ -424,6 +427,8 @@ def test_referrals():
     async def run():
         db = Database(TEST_DSN)
         await db.connect()
+        await db.pool.execute("DELETE FROM usage WHERE user_id BETWEEN 801 AND 804")
+        await db.pool.execute("DELETE FROM users WHERE user_id BETWEEN 801 AND 804")
         for u in (801, 802, 803, 804):
             await db.ensure_user(u)
         assert not await db.attach_referral(801, 801)            # сам себя

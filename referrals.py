@@ -9,7 +9,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
-from common import REF_MAX_REWARDS, ref_days
+from common import ref_days, ref_max
 from config import Config
 from db import Database
 from formatting import WELCOME
@@ -49,7 +49,7 @@ async def invite_text(bot: Bot, db: Database, user_id: int) -> tuple[str, str] |
         lines.append(f"⭐ Ты получишь <b>+{inviter} дн. Premium</b>, когда друг пришлёт первое фото")
     lines += ["", "Твоя ссылка:", link, "", f"Пришло: <b>{came}</b> · попробовали бота: <b>{active}</b>"]
     if inviter:
-        lines.append(f"<i>Награды начисляются за первых {REF_MAX_REWARDS} друзей.</i>")
+        lines.append(f"<i>Награды начисляются за первых {await ref_max(db)} друзей.</i>")
     return "\n".join(lines), link
 
 
@@ -99,16 +99,21 @@ async def cmd_start_ref(message: Message, command: CommandObject, state: FSMCont
 
 @router.message(Command("refset"))
 async def cmd_refset(message: Message, command: CommandObject, db: Database, cfg: Config) -> None:
-    """/refset <дней другу> <дней пригласившему>; «0 0» выключает программу."""
+    """/refset <дней другу> <дней пригласившему> [за сколько друзей]; «0 0» выключает программу."""
     if message.from_user.id not in cfg.admin_ids:
         await message.answer(ADMIN_ONLY)
         return
     args = (command.args or "").split()
-    if len(args) != 2 or not all(a.isdigit() and int(a) <= 365 for a in args):
+    ok = len(args) in (2, 3) and all(a.isdigit() for a in args) and int(args[0]) <= 365 and int(args[1]) <= 365 \
+        and (len(args) == 2 or 1 <= int(args[2]) <= 1000)
+    if not ok:
         f, i = await ref_days(db)
-        await message.answer(f"Сейчас: другу {f} дн., пригласившему {i} дн.\n"
-                             "Изменить: /refset &lt;другу&gt; &lt;пригласившему&gt; (0–365). «/refset 0 0» — выключить.")
+        await message.answer(f"Сейчас: другу {f} дн., пригласившему {i} дн., награды за первых {await ref_max(db)} друзей.\n"
+                             "Изменить: /refset &lt;другу&gt; &lt;пригласившему&gt; [друзей]\n"
+                             "Пример: /refset 3 3 10. «/refset 0 0» — выключить.")
         return
     await db.set_setting("ref:friend", args[0])
     await db.set_setting("ref:inviter", args[1])
-    await message.answer(f"✅ Реферальная программа: другу {args[0]} дн., пригласившему {args[1]} дн.")
+    if len(args) == 3:
+        await db.set_setting("ref:max", args[2])
+    await message.answer(f"✅ Другу {args[0]} дн., пригласившему {args[1]} дн., награды за первых {await ref_max(db)} друзей.")
