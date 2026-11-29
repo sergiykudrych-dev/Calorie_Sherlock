@@ -1,0 +1,66 @@
+"""Настройки бота: всё берётся из переменных окружения (см. .env.example)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _parse_ids(raw: str) -> frozenset[int]:
+    out: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit():
+            out.add(int(part))
+    return frozenset(out)
+
+
+@dataclass(frozen=True)
+class Config:
+    bot_token: str
+    anthropic_api_key: str
+    model: str
+    escalation_model: str
+    confidence_threshold: float
+    daily_limit: int
+    admin_ids: frozenset[int]
+    allowed_ids: frozenset[int]
+    db_path: str
+    timezone: str
+    image_max_side: int
+
+
+def load_config() -> Config:
+    missing = [k for k in ("BOT_TOKEN", "ANTHROPIC_API_KEY") if not os.getenv(k)]
+    if missing:
+        raise RuntimeError(
+            "Не заданы переменные окружения: " + ", ".join(missing)
+            + ". Скопируйте .env.example в .env или добавьте их в Railway → Variables."
+        )
+    admins = _parse_ids(os.getenv("ADMIN_IDS", ""))
+    allowed = _parse_ids(os.getenv("ALLOWED_IDS", ""))
+    return Config(
+        bot_token=os.environ["BOT_TOKEN"],
+        anthropic_api_key=os.environ["ANTHROPIC_API_KEY"],
+        model=os.getenv("AI_MODEL", "claude-haiku-5-5"),
+        # Модель посильнее: подключается, только если уверенность основной ниже порога.
+        # Пустое значение отключает эскалацию.
+        escalation_model=os.getenv("AI_ESCALATION_MODEL", "claude-sonnet-5-5"),
+        confidence_threshold=float(os.getenv("CONFIDENCE_THRESHOLD", "0.55")),
+        daily_limit=int(os.getenv("DAILY_LIMIT", "20")),
+        admin_ids=admins,
+        # Если список непустой, бот отвечает только этим людям (и админам).
+        allowed_ids=(allowed | admins) if allowed else frozenset(),
+        db_path=os.getenv("DB_PATH", "data/bot.db"),
+        timezone=os.getenv("TZ_NAME", "UTC"),
+        image_max_side=int(os.getenv("IMAGE_MAX_SIDE", "1024")),
+    )
+
+
+def today_str(tz_name: str) -> str:
+    return datetime.now(ZoneInfo(tz_name)).date().isoformat()
