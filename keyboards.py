@@ -94,6 +94,11 @@ def sex_kb() -> InlineKeyboardMarkup:
     ])
 
 
+def activity_kb() -> InlineKeyboardMarkup:
+    from nutrition import ACTIVITY_LEVELS
+    return InlineKeyboardMarkup(inline_keyboard=[[ib(label, f"act:{i}")] for i, (label, _) in enumerate(ACTIVITY_LEVELS)])
+
+
 def calc_result_kb(t: dict[str, int]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [ib(f"📉 Похудение — {t['lose']} ккал", f"goal:{t['lose']}", SUCCESS)],

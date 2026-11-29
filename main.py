@@ -21,7 +21,7 @@ from ai import AIClient, scale_to_weight
 from config import Config, load_config, today_str
 from common import can_escalate, check_limit, download_compressed, explain_error, is_premium, reward_referrer
 from db import Database
-from nutrition import parse_number, targets
+from nutrition import ACTIVITY_LEVELS, parse_number, targets
 from payments import router as payments_router
 from recipe import looks_like_recipe
 from web import start_web
@@ -33,7 +33,7 @@ from formatting import (
 )
 from keyboards import (
     BTN_GOAL, BTN_HELP, BTN_PHOTO, BTN_TODAY,
-    calc_result_kb, confirm_clear_kb, goal_kb, main_menu, result_kb, sex_kb, today_kb,
+    activity_kb, calc_result_kb, confirm_clear_kb, goal_kb, main_menu, result_kb, sex_kb, today_kb,
 )
 
 log = logging.getLogger("sherlock")
@@ -253,17 +253,32 @@ async def on_calc_height(message: Message, state: FSMContext) -> None:
     if height is None:
         await message.answer("Напиши рост числом в см, от 120 до 230. /cancel — отмена.")
         return
+    await state.update_data(height=height)
+    await state.set_state(None)   # дальше выбор кнопкой
+    await message.answer("<b>Насколько ты активен?</b>", reply_markup=activity_kb())
+
+
+@router.callback_query(F.data.startswith("act:"))
+async def cb_calc_activity(cb: CallbackQuery, state: FSMContext) -> None:
     d = await state.get_data()
+    idx = int(cb.data.split(":", 1)[1])
+    if not all(k in d for k in ("sex", "age", "weight", "height")) or not 0 <= idx < len(ACTIVITY_LEVELS):
+        await safe_edit(cb.message, "Расчёт устарел. Нажми «🎯 Цель» → «🧮 Рассчитать», чтобы начать заново.")
+        await cb.answer()
+        return
     await state.clear()
-    t = targets(d["sex"], d["age"], d["weight"], height)
-    await message.answer(
+    label, factor = ACTIVITY_LEVELS[idx]
+    t = targets(d["sex"], d["age"], d["weight"], d["height"], factor)
+    await safe_edit(cb.message, f"🧮 Активность: <b>{label}</b>")
+    await cb.message.answer(
         f"🧮 <b>Готово!</b>\n\n"
         f"Организм в покое тратит около <b>{t['bmr']} ккал</b>, "
-        f"а с обычной активностью — около <b>{t['keep']} ккал</b> в день.\n\n"
+        f"а с твоей активностью — около <b>{t['keep']} ккал</b> в день.\n\n"
         f"Выбери цель, и я её поставлю:",
         reply_markup=calc_result_kb(t),
     )
-    await message.answer("Это ориентир, не медицинская рекомендация.")
+    await cb.message.answer("Это ориентир, не медицинская рекомендация.")
+    await cb.answer()
 
 
 @router.callback_query(F.data.startswith("add:"))
