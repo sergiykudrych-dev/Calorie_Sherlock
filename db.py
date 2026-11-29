@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_rewarded BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS gifts (
     code       TEXT PRIMARY KEY,
     days       INTEGER NOT NULL,
@@ -141,6 +143,47 @@ class Database:
     async def find_user_by_username(self, username: str) -> int | None:
         return await self.pool.fetchval(
             "SELECT user_id FROM users WHERE username = $1", username.lstrip("@").lower())
+
+    async def attach_referral(self, user_id: int, inviter_id: int) -> bool:
+        """Привязывает нового человека к пригласившему. Только если он ещё не пользовался ботом."""
+        if user_id == inviter_id:
+            return False
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING", user_id)
+                if not await conn.fetchval("SELECT 1 FROM users WHERE user_id = $1", inviter_id):
+                    return False
+                u = await conn.fetchrow("SELECT referred_by FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if u["referred_by"] is not None:
+                    return False
+                if await conn.fetchval("SELECT 1 FROM usage WHERE user_id = $1 LIMIT 1", user_id) or \
+                        await conn.fetchval("SELECT 1 FROM payments WHERE user_id = $1 LIMIT 1", user_id):
+                    return False
+                await conn.execute("UPDATE users SET referred_by = $2 WHERE user_id = $1", user_id, inviter_id)
+                return True
+
+    async def claim_referral_reward(self, user_id: int, days: int, max_rewards: int) -> int | None:
+        """Когда приглашённый сделал первый разбор — начисляет дни пригласившему. Возвращает его id."""
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                u = await conn.fetchrow(
+                    "SELECT referred_by, ref_rewarded FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not u or u["referred_by"] is None or u["ref_rewarded"]:
+                    return None
+                inviter = u["referred_by"]
+                await conn.execute("UPDATE users SET ref_rewarded = TRUE WHERE user_id = $1", user_id)
+                done = await conn.fetchval(
+                    "SELECT count(*) FROM users WHERE referred_by = $1 AND ref_rewarded", inviter)
+                if days <= 0 or done > max_rewards:  # done уже включает этого человека
+                    return None
+                await self._extend_premium(conn, inviter, days)
+                return inviter
+
+    async def ref_stats(self, inviter_id: int) -> tuple[int, int]:
+        """(пришло по ссылке, из них сделали первый разбор)."""
+        r = await self.pool.fetchrow(
+            "SELECT count(*) n, count(*) FILTER (WHERE ref_rewarded) ok FROM users WHERE referred_by = $1", inviter_id)
+        return int(r["n"]), int(r["ok"])
 
     async def create_gift(self, code: str, days: int, max_uses: int, admin_id: int) -> None:
         await self.pool.execute(

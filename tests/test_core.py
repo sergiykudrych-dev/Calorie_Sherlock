@@ -417,3 +417,27 @@ def test_parse_gift_args():
     assert parse_gift_args("30") == (30, 1) and parse_gift_args("7 50") == (7, 50)
     for bad in ("", "0", "abc", "30 0", "30 5000", "4000", "1 2 3", "30 x"):
         assert parse_gift_args(bad) is None
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
+def test_referrals():
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        for u in (801, 802, 803, 804):
+            await db.ensure_user(u)
+        assert not await db.attach_referral(801, 801)            # сам себя
+        assert not await db.attach_referral(802, 999999)         # пригласивший не существует
+        assert await db.attach_referral(802, 801)
+        assert not await db.attach_referral(802, 803)            # уже привязан
+        await db.add_usage(804, "2026-01-01")
+        assert not await db.attach_referral(804, 801)            # уже пользовался ботом
+        assert await db.get_premium_until(801) is None
+        assert await db.claim_referral_reward(802, 3, 30) == 801   # первый разбор друга
+        assert await db.get_premium_until(801) is not None
+        assert await db.claim_referral_reward(802, 3, 30) is None  # повторно не начисляется
+        assert await db.claim_referral_reward(803, 3, 30) is None  # не приглашённый
+        assert await db.ref_stats(801) == (1, 1)
+        await db.close()
+
+    asyncio.run(run())

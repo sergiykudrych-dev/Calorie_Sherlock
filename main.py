@@ -19,12 +19,13 @@ from aiogram.utils.chat_action import ChatActionSender
 
 from ai import AIClient, scale_to_weight
 from config import Config, load_config, today_str
-from common import can_escalate, check_limit, download_compressed, explain_error, is_premium
+from common import can_escalate, check_limit, download_compressed, explain_error, is_premium, reward_referrer
 from db import Database
 from payments import router as payments_router
 from recipe import looks_like_recipe
 from web import start_web
 from recipes import router as recipes_router, run_recipe
+from referrals import router as referrals_router
 from formatting import (
     HELP, WELCOME, format_bench_stats, format_compare, format_result,
     format_today, format_week, last_days,
@@ -107,6 +108,7 @@ async def analyze_and_reply(
         return
 
     await db.add_usage(user_id, today_str(cfg.timezone))
+    await reward_referrer(message.bot, db, cfg, user_id)
     if not result["is_food"]:
         await status.edit_text(
             "🤔 Еды не вижу. Пришли фото блюда крупнее или опиши его словами."
@@ -458,12 +460,13 @@ async def main() -> None:
 
     bot = Bot(token=cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage(), cfg=cfg, db=db, ai=ai)
-    for r in (payments_router, recipes_router, router):
+    for r in (payments_router, referrals_router, recipes_router, router):
         r.message.outer_middleware(AccessMiddleware(cfg.allowed_ids))
         r.callback_query.outer_middleware(AccessMiddleware(cfg.allowed_ids))
         r.callback_query.outer_middleware(StaleCallbackMiddleware())
     # payments_router и recipes_router раньше основного: их кнопки и состояния не должны попадать в общие обработчики
     dp.include_router(payments_router)
+    dp.include_router(referrals_router)
     dp.include_router(recipes_router)
     dp.include_router(router)
 
@@ -474,6 +477,7 @@ async def main() -> None:
         BotCommand(command="recipe", description="Посчитать рецепт"),
         BotCommand(command="goal", description="Дневная цель по калориям"),
         BotCommand(command="premium", description="Premium за Telegram Stars"),
+        BotCommand(command="invite", description="Пригласить друга и получить Premium"),
         BotCommand(command="help", description="Как пользоваться"),
     ])
     try:

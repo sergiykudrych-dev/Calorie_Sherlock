@@ -69,7 +69,7 @@ def goal_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def premium_kb(plans) -> InlineKeyboardMarkup:
+def premium_kb(plans, invite: bool = False) -> InlineKeyboardMarkup:
     from premium import savings_percent, savings_stars
 
     rows = []
@@ -78,7 +78,18 @@ def premium_kb(plans) -> InlineKeyboardMarkup:
         if p.months > 1 and savings_stars(p, plans) > 0:
             label += f" (−{savings_percent(p, plans)}%)"
         rows.append([ib(label, f"buy:{p.id}", SUCCESS)])
+    if invite:
+        rows.append([ib("👥 Бесплатно: пригласить друга", "invite")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def invite_kb(link: str, text: str) -> InlineKeyboardMarkup:
+    from urllib.parse import quote
+
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📤 Поделиться с другом", style=PRIMARY,
+                              url=f"https://t.me/share/url?url={quote(link, safe='')}&text={quote(text)}")],
+    ])
 
 
 def prices_kb(plans) -> InlineKeyboardMarkup:

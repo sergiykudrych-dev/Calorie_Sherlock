@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, Message
 from aiogram.utils.chat_action import ChatActionSender
 
 from ai import AIClient
-from common import can_escalate, check_limit, download_compressed, explain_error, require_premium
+from common import can_escalate, check_limit, download_compressed, explain_error, require_premium, reward_referrer
 from config import Config, today_str
 from db import Database
 from formatting import format_recipe
@@ -55,6 +55,7 @@ async def run_recipe(
         return
 
     await db.add_usage(user_id, today_str(cfg.timezone))
+    await reward_referrer(message.bot, db, cfg, user_id)
     if not recipe["is_recipe"]:
         await status.edit_text(
             "🤔 Не нашёл продукты. Напиши их списком с граммами, например:\n"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 
 from aiogram import Bot
 from aiogram.types import Message
@@ -12,6 +13,8 @@ from config import Config, today_str
 from db import Database
 from formatting import esc
 from keyboards import premium_prompt_kb
+
+log = logging.getLogger("sherlock.common")
 
 
 async def download_compressed(bot: Bot, file_id: str, max_side: int) -> bytes:
@@ -79,3 +82,30 @@ ERROR_HINTS = {
 def explain_error(e: Exception) -> str:
     name = type(e).__name__
     return f"<i>Код: {esc(name)} — {ERROR_HINTS.get(name, 'см. логи')}</i>"
+
+
+# ---------------------------------------------------------------- реферальная программа
+
+REF_DEFAULT_FRIEND = 3     # дней Premium тому, кто пришёл по ссылке
+REF_DEFAULT_INVITER = 3    # дней Premium пригласившему (после первого разбора друга)
+REF_MAX_REWARDS = 30       # потолок наград на одного пригласившего
+
+
+async def ref_days(db: Database) -> tuple[int, int]:
+    """(дней другу, дней пригласившему). 0 у обоих — программа выключена."""
+    f = await db.get_setting("ref:friend")
+    i = await db.get_setting("ref:inviter")
+    return (int(f) if f is not None else REF_DEFAULT_FRIEND, int(i) if i is not None else REF_DEFAULT_INVITER)
+
+
+async def reward_referrer(bot: Bot, db: Database, cfg: Config, user_id: int) -> None:
+    """Вызывать после каждого засчитанного разбора: при первом — начислит награду пригласившему."""
+    try:
+        _, inviter_days = await ref_days(db)
+        inviter = await db.claim_referral_reward(user_id, inviter_days, REF_MAX_REWARDS)
+        if inviter:
+            await bot.send_message(
+                inviter, f"🎉 Твой друг попробовал бота — тебе <b>+{inviter_days} дн. Premium</b>! "
+                         "Приглашай ещё: /invite")
+    except Exception:  # noqa: BLE001 — награда не должна ломать разбор
+        log.exception("Реферальная награда не начислена")

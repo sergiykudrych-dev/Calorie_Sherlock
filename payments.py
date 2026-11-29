@@ -13,6 +13,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 
+from common import ref_days
 from config import Config
 from db import Database
 from formatting import esc, format_bench_stats, format_stats
@@ -83,7 +84,8 @@ async def send_premium_menu(message: Message, db: Database, cfg: Config, user_id
     plans = await load_plans(db)
     until = await db.get_premium_until(user_id)
     text = premium_text(cfg, until, plans, await db.get_setting("text:intro"), await db.get_setting("text:footer"))
-    await message.answer(text, reply_markup=premium_kb(plans))
+    friend, inviter = await ref_days(db)
+    await message.answer(text, reply_markup=premium_kb(plans, invite=friend > 0 or inviter > 0))
 
 
 @router.message(Command("premium"))
@@ -271,6 +273,7 @@ ADMIN_PANEL = (
     "/gifts — список ссылок и сколько раз использованы\n"
     "/delgift &lt;код&gt; — отключить ссылку\n"
     "/refund &lt;номер платежа&gt; — вернуть звёзды\n\n"
+    "/refset &lt;другу&gt; &lt;пригласившему&gt; — бонус-дни за приглашение (0 0 — выключить)\n\n"
     "<b>Статистика</b>\n"
     "/stats — пользователи, разборы, доход (текстом)\n\n"
     "<b>Модели</b>\n"
