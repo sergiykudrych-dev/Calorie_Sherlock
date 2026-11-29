@@ -1,190 +1,188 @@
-"""Хранилище на SQLite: пользователи, разборы, дневник, лимиты."""
+"""Хранилище на PostgreSQL (asyncpg): пользователи, разборы, дневник, лимиты."""
 from __future__ import annotations
 
 import json
-import os
+from datetime import date
 from typing import Any
 
-import aiosqlite
+import asyncpg
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
-    user_id    INTEGER PRIMARY KEY,
+    user_id    BIGINT PRIMARY KEY,
     goal_kcal  INTEGER NOT NULL DEFAULT 2000,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS analyses (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    INTEGER NOT NULL,
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL,
     file_id    TEXT,
-    data       TEXT NOT NULL,
-    saved      INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    data       JSONB NOT NULL,
+    saved      BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS entries (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    INTEGER NOT NULL,
-    day        TEXT NOT NULL,
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL,
+    day        DATE NOT NULL,
     dish       TEXT NOT NULL,
-    grams      REAL NOT NULL,
-    kcal       REAL NOT NULL,
-    protein    REAL NOT NULL,
-    fat        REAL NOT NULL,
-    carbs      REAL NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    grams      DOUBLE PRECISION NOT NULL,
+    kcal       DOUBLE PRECISION NOT NULL,
+    protein    DOUBLE PRECISION NOT NULL,
+    fat        DOUBLE PRECISION NOT NULL,
+    carbs      DOUBLE PRECISION NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_entries_user_day ON entries (user_id, day);
 CREATE TABLE IF NOT EXISTS usage (
-    user_id INTEGER NOT NULL,
-    day     TEXT NOT NULL,
+    user_id BIGINT NOT NULL,
+    day     DATE NOT NULL,
     count   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, day)
 );
 """
 
 
+def _d(day: str) -> date:
+    return date.fromisoformat(day)
+
+
+def _affected(status: str) -> int:
+    """'DELETE 3' -> 3"""
+    return int(status.split()[-1])
+
+
+async def _init_conn(conn: asyncpg.Connection) -> None:
+    await conn.set_type_codec(
+        "jsonb",
+        encoder=lambda v: json.dumps(v, ensure_ascii=False),
+        decoder=json.loads,
+        schema="pg_catalog",
+    )
+
+
 class Database:
-    def __init__(self, path: str):
-        self.path = path
-        self._db: aiosqlite.Connection | None = None
+    def __init__(self, dsn: str):
+        self.dsn = dsn
+        self._pool: asyncpg.Pool | None = None
 
     async def connect(self) -> None:
-        folder = os.path.dirname(self.path)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        self._db = await aiosqlite.connect(self.path)
-        self._db.row_factory = aiosqlite.Row
-        await self._db.execute("PRAGMA journal_mode=WAL")
-        await self._db.executescript(SCHEMA)
-        # старые разборы нужны только для кнопок под свежими сообщениями
-        await self._db.execute("DELETE FROM analyses WHERE created_at < datetime('now', '-30 days')")
-        await self._db.commit()
+        self._pool = await asyncpg.create_pool(
+            self.dsn, min_size=1, max_size=5, init=_init_conn, command_timeout=30
+        )
+        async with self.pool.acquire() as conn:
+            await conn.execute(SCHEMA)
+            # старые разборы нужны только для кнопок под свежими сообщениями
+            await conn.execute("DELETE FROM analyses WHERE created_at < now() - interval '30 days'")
 
     async def close(self) -> None:
-        if self._db:
-            await self._db.close()
+        if self._pool:
+            await self._pool.close()
 
     @property
-    def db(self) -> aiosqlite.Connection:
-        assert self._db is not None, "Database.connect() не вызван"
-        return self._db
+    def pool(self) -> asyncpg.Pool:
+        assert self._pool is not None, "Database.connect() не вызван"
+        return self._pool
 
     # --- пользователи ---
     async def ensure_user(self, user_id: int) -> None:
-        await self.db.execute("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,))
-        await self.db.commit()
+        await self.pool.execute(
+            "INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING", user_id
+        )
 
     async def get_goal(self, user_id: int) -> int:
-        cur = await self.db.execute("SELECT goal_kcal FROM users WHERE user_id = ?", (user_id,))
-        row = await cur.fetchone()
-        return int(row["goal_kcal"]) if row else 2000
+        val = await self.pool.fetchval("SELECT goal_kcal FROM users WHERE user_id = $1", user_id)
+        return int(val) if val is not None else 2000
 
     async def set_goal(self, user_id: int, goal: int) -> None:
-        await self.db.execute(
-            "INSERT INTO users (user_id, goal_kcal) VALUES (?, ?) "
-            "ON CONFLICT(user_id) DO UPDATE SET goal_kcal = excluded.goal_kcal",
-            (user_id, goal),
+        await self.pool.execute(
+            "INSERT INTO users (user_id, goal_kcal) VALUES ($1, $2) "
+            "ON CONFLICT (user_id) DO UPDATE SET goal_kcal = EXCLUDED.goal_kcal",
+            user_id, goal,
         )
-        await self.db.commit()
 
     # --- лимиты ---
     async def get_usage(self, user_id: int, day: str) -> int:
-        cur = await self.db.execute(
-            "SELECT count FROM usage WHERE user_id = ? AND day = ?", (user_id, day)
+        val = await self.pool.fetchval(
+            "SELECT count FROM usage WHERE user_id = $1 AND day = $2", user_id, _d(day)
         )
-        row = await cur.fetchone()
-        return int(row["count"]) if row else 0
+        return int(val) if val is not None else 0
 
     async def add_usage(self, user_id: int, day: str) -> None:
-        await self.db.execute(
-            "INSERT INTO usage (user_id, day, count) VALUES (?, ?, 1) "
-            "ON CONFLICT(user_id, day) DO UPDATE SET count = count + 1",
-            (user_id, day),
+        await self.pool.execute(
+            "INSERT INTO usage (user_id, day, count) VALUES ($1, $2, 1) "
+            "ON CONFLICT (user_id, day) DO UPDATE SET count = usage.count + 1",
+            user_id, _d(day),
         )
-        await self.db.commit()
 
     # --- разборы (то, что видно под сообщением с кнопками) ---
     async def save_analysis(self, user_id: int, file_id: str | None, data: dict) -> int:
-        cur = await self.db.execute(
-            "INSERT INTO analyses (user_id, file_id, data) VALUES (?, ?, ?)",
-            (user_id, file_id, json.dumps(data, ensure_ascii=False)),
-        )
-        await self.db.commit()
-        return int(cur.lastrowid)
+        return int(await self.pool.fetchval(
+            "INSERT INTO analyses (user_id, file_id, data) VALUES ($1, $2, $3) RETURNING id",
+            user_id, file_id, data,
+        ))
 
     async def get_analysis(self, user_id: int, analysis_id: int) -> dict[str, Any] | None:
-        cur = await self.db.execute(
-            "SELECT * FROM analyses WHERE id = ? AND user_id = ?", (analysis_id, user_id)
+        row = await self.pool.fetchrow(
+            "SELECT id, file_id, saved, data FROM analyses WHERE id = $1 AND user_id = $2",
+            analysis_id, user_id,
         )
-        row = await cur.fetchone()
         if not row:
             return None
-        return {
-            "id": row["id"],
-            "file_id": row["file_id"],
-            "saved": bool(row["saved"]),
-            "data": json.loads(row["data"]),
-        }
+        return {"id": row["id"], "file_id": row["file_id"], "saved": row["saved"], "data": row["data"]}
 
     async def update_analysis(self, analysis_id: int, data: dict) -> None:
-        await self.db.execute(
-            "UPDATE analyses SET data = ? WHERE id = ?",
-            (json.dumps(data, ensure_ascii=False), analysis_id),
-        )
-        await self.db.commit()
+        await self.pool.execute("UPDATE analyses SET data = $1 WHERE id = $2", data, analysis_id)
 
     async def delete_analysis(self, user_id: int, analysis_id: int) -> None:
-        await self.db.execute(
-            "DELETE FROM analyses WHERE id = ? AND user_id = ?", (analysis_id, user_id)
+        await self.pool.execute(
+            "DELETE FROM analyses WHERE id = $1 AND user_id = $2", analysis_id, user_id
         )
-        await self.db.commit()
 
     # --- дневник ---
     async def add_entry_from_analysis(self, user_id: int, analysis_id: int, day: str) -> bool:
         """Атомарно переносит разбор в дневник. False, если уже добавлен или не найден."""
-        cur = await self.db.execute(
-            "UPDATE analyses SET saved = 1 WHERE id = ? AND user_id = ? AND saved = 0",
-            (analysis_id, user_id),
-        )
-        if cur.rowcount == 0:
-            await self.db.rollback()
-            return False
-        cur = await self.db.execute("SELECT data FROM analyses WHERE id = ?", (analysis_id,))
-        data = json.loads((await cur.fetchone())["data"])
-        t = data["total"]
-        await self.db.execute(
-            "INSERT INTO entries (user_id, day, dish, grams, kcal, protein, fat, carbs) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (user_id, day, data["dish"], t["grams"], t["kcal"], t["protein"], t["fat"], t["carbs"]),
-        )
-        await self.db.commit()
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                data = await conn.fetchval(
+                    "UPDATE analyses SET saved = TRUE "
+                    "WHERE id = $1 AND user_id = $2 AND saved = FALSE RETURNING data",
+                    analysis_id, user_id,
+                )
+                if data is None:
+                    return False
+                t = data["total"]
+                await conn.execute(
+                    "INSERT INTO entries (user_id, day, dish, grams, kcal, protein, fat, carbs) "
+                    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                    user_id, _d(day), data["dish"],
+                    t["grams"], t["kcal"], t["protein"], t["fat"], t["carbs"],
+                )
         return True
 
-    async def day_entries(self, user_id: int, day: str) -> list[aiosqlite.Row]:
-        cur = await self.db.execute(
-            "SELECT * FROM entries WHERE user_id = ? AND day = ? ORDER BY id", (user_id, day)
-        )
-        return list(await cur.fetchall())
+    async def day_entries(self, user_id: int, day: str) -> list[asyncpg.Record]:
+        return list(await self.pool.fetch(
+            "SELECT * FROM entries WHERE user_id = $1 AND day = $2 ORDER BY id", user_id, _d(day)
+        ))
 
     async def delete_last_entry(self, user_id: int, day: str) -> bool:
-        cur = await self.db.execute(
-            "DELETE FROM entries WHERE id = (SELECT MAX(id) FROM entries WHERE user_id = ? AND day = ?)",
-            (user_id, day),
+        status = await self.pool.execute(
+            "DELETE FROM entries WHERE id = "
+            "(SELECT MAX(id) FROM entries WHERE user_id = $1 AND day = $2)",
+            user_id, _d(day),
         )
-        await self.db.commit()
-        return cur.rowcount > 0
+        return _affected(status) > 0
 
     async def clear_day(self, user_id: int, day: str) -> int:
-        cur = await self.db.execute(
-            "DELETE FROM entries WHERE user_id = ? AND day = ?", (user_id, day)
+        status = await self.pool.execute(
+            "DELETE FROM entries WHERE user_id = $1 AND day = $2", user_id, _d(day)
         )
-        await self.db.commit()
-        return cur.rowcount
+        return _affected(status)
 
     async def kcal_by_days(self, user_id: int, days: list[str]) -> dict[str, float]:
-        marks = ",".join("?" * len(days))
-        cur = await self.db.execute(
-            f"SELECT day, SUM(kcal) AS kcal FROM entries WHERE user_id = ? AND day IN ({marks}) GROUP BY day",
-            (user_id, *days),
+        rows = await self.pool.fetch(
+            "SELECT day, SUM(kcal) AS kcal FROM entries "
+            "WHERE user_id = $1 AND day = ANY($2::date[]) GROUP BY day",
+            user_id, [_d(d) for d in days],
         )
-        return {r["day"]: float(r["kcal"]) for r in await cur.fetchall()}
+        return {r["day"].isoformat(): float(r["kcal"]) for r in rows}

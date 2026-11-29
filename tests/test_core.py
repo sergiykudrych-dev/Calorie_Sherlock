@@ -57,30 +57,51 @@ def test_compress_image():
     assert max(out.size) == 1024 and out.format == "JPEG"
 
 
-def test_db_flow(tmp_path):
+TEST_DSN = os.getenv("TEST_DATABASE_URL")
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL (пустая тестовая база Postgres)")
+def test_db_flow():
     async def run():
-        db = Database(str(tmp_path / "t.db"))
+        db = Database(TEST_DSN)
         await db.connect()
-        await db.ensure_user(1)
-        assert await db.get_goal(1) == 2000
-        await db.set_goal(1, 1800)
-        assert await db.get_goal(1) == 1800
+        async with db.pool.acquire() as c:
+            await c.execute("TRUNCATE users, analyses, entries, usage RESTART IDENTITY")
+        big_id = 9_000_000_000  # Telegram ID не влезает в int32
+        await db.ensure_user(big_id)
+        assert await db.get_goal(big_id) == 2000
+        await db.set_goal(big_id, 1800)
+        assert await db.get_goal(big_id) == 1800
 
-        aid = await db.save_analysis(1, "fid", parse_result(GOOD))
+        aid = await db.save_analysis(big_id, "fid", parse_result(GOOD))
         assert await db.get_analysis(2, aid) is None  # чужой разбор недоступен
-        assert await db.add_entry_from_analysis(1, aid, "2026-01-01") is True
-        assert await db.add_entry_from_analysis(1, aid, "2026-01-01") is False  # без дублей
+        got = await db.get_analysis(big_id, aid)
+        assert got["data"]["dish"] == "Паста <b>" and got["saved"] is False
 
-        rows = await db.day_entries(1, "2026-01-01")
-        assert len(rows) == 1 and rows[0]["kcal"] == 400
-        assert "400" in format_today(rows, 1800)
-        assert (await db.kcal_by_days(1, ["2026-01-01"]))["2026-01-01"] == 400
+        scaled = scale_to_weight(got["data"], 500)
+        await db.update_analysis(aid, scaled)
+        assert round((await db.get_analysis(big_id, aid))["data"]["total"]["grams"]) == 500
 
-        assert await db.delete_last_entry(1, "2026-01-01") is True
-        assert await db.clear_day(1, "2026-01-01") == 0
+        assert await db.add_entry_from_analysis(big_id, aid, "2026-01-01") is True
+        assert await db.add_entry_from_analysis(big_id, aid, "2026-01-01") is False  # без дублей
+        # параллельные нажатия «Добавить» не создают дубликатов
+        aid2 = await db.save_analysis(big_id, None, parse_result(GOOD))
+        res = await asyncio.gather(*[db.add_entry_from_analysis(big_id, aid2, "2026-01-01") for _ in range(5)])
+        assert sum(res) == 1
 
-        await db.add_usage(1, "d"); await db.add_usage(1, "d")
-        assert await db.get_usage(1, "d") == 2
+        rows = await db.day_entries(big_id, "2026-01-01")
+        assert len(rows) == 2 and rows[0]["kcal"] == 800
+        assert "800" in format_today(rows, 1800)
+        assert (await db.kcal_by_days(big_id, ["2026-01-01", "2026-01-02"]))["2026-01-01"] == 1200
+
+        assert await db.delete_last_entry(big_id, "2026-01-01") is True
+        assert await db.clear_day(big_id, "2026-01-01") == 1
+        assert await db.delete_last_entry(big_id, "2026-01-01") is False
+
+        await db.add_usage(big_id, "2026-01-01"); await db.add_usage(big_id, "2026-01-01")
+        assert await db.get_usage(big_id, "2026-01-01") == 2
+        await db.delete_analysis(big_id, aid)
+        assert await db.get_analysis(big_id, aid) is None
         await db.close()
 
     asyncio.run(run())
@@ -91,7 +112,7 @@ def test_ask_disables_thinking_for_haiku_and_has_room_for_answer():
     from ai import AIClient
     from config import Config
 
-    cfg = Config("t", "k", "claude-haiku-5-5", "", 0.55, 20, frozenset(), frozenset(), "x.db", "UTC", 1024)
+    cfg = Config("t", "k", "claude-haiku-5-5", "", 0.55, 20, frozenset(), frozenset(), "postgresql://x", "UTC", 1024)
     calls = []
 
     async def fake_create(**kw):

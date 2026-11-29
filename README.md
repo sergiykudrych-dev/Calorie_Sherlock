@@ -8,20 +8,23 @@ Telegram-бот: присылаешь фото еды (или описание �
 - ⚖️ «Указать вес», ✏️ «Исправить», ✅ «Добавить в дневник», 🗑 «Отмена»
 - 📊 `/today` — итог дня с прогресс-баром, `/week` — 7 дней, `/goal` — дневная цель
 - 🔒 Лимит разборов на человека, закрытый режим по списку ID
-- 💾 SQLite, ничего внешнего поднимать не нужно
+- 💾 PostgreSQL: дневник, цели и лимиты переживают перезапуски и деплои
 
 ## Быстрый старт локально
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env      # впиши BOT_TOKEN и ANTHROPIC_API_KEY
+cp .env.example .env      # впиши BOT_TOKEN, ANTHROPIC_API_KEY и DATABASE_URL
+# локальная база (нужен Docker):
+docker run -d --name sherlock-db -e POSTGRES_PASSWORD=pass -e POSTGRES_DB=sherlock -p 5432:5432 postgres:16
+# DATABASE_URL=postgresql://postgres:pass@localhost:5432/sherlock
 python main.py
 ```
 
 ## Деплой на Railway
 1. Railway → **New Project → Deploy from GitHub repo** → выбери этот репозиторий.
 2. Вкладка **Variables**: добавь `BOT_TOKEN`, `ANTHROPIC_API_KEY`, при желании `TZ_NAME`, `ADMIN_IDS`, `ALLOWED_IDS`, `DAILY_LIMIT`.
-3. Чтобы дневник не терялся при перезапусках: **+ New → Volume**, примонтируй к `/data` и поставь `DB_PATH=/data/bot.db`.
+3. Добавь базу: в проекте **+ New → Database → PostgreSQL**. Затем в сервисе бота (**Variables → New Variable**) создай `DATABASE_URL` со значением `${{Postgres.DATABASE_URL}}` (так Railway подставит адрес базы). Таблицы создаются автоматически при первом запуске.
 4. Домен не нужен: бот работает через long polling. Команда запуска берётся из `Procfile` (`python main.py`).
 5. В **Settings → Usage limits** поставь лимит расходов.
 
@@ -32,7 +35,7 @@ python main.py
 |---|---|
 | `main.py` | обработчики команд, кнопок, фото и диалогов |
 | `ai.py` | промпт, вызов Claude, разбор и пересчёт ответа |
-| `db.py` | SQLite: дневник, цели, лимиты |
+| `db.py` | PostgreSQL (asyncpg): дневник, цели, лимиты |
 | `keyboards.py` | кнопки |
 | `formatting.py` | оформление сообщений и тексты |
 | `config.py` | переменные окружения |
@@ -41,7 +44,10 @@ python main.py
 ## Тесты
 ```bash
 pip install pytest && pytest -q
+# тесты базы нужны пустую тестовую БД Postgres:
+TEST_DATABASE_URL=postgresql://postgres:pass@localhost:5432/sherlock_test pytest -q
 ```
+Без `TEST_DATABASE_URL` тесты базы пропускаются.
 
 ## Как сменить нейросеть
 Вся работа с моделью в `ai.py` (метод `AIClient._ask`). Чтобы подключить Gemini или GPT, замените этот метод: он должен принять фото/текст и вернуть строку с JSON в том же формате, остальной код менять не нужно.

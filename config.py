@@ -30,17 +30,19 @@ class Config:
     daily_limit: int
     admin_ids: frozenset[int]
     allowed_ids: frozenset[int]
-    db_path: str
+    database_url: str
     timezone: str
     image_max_side: int
 
 
 def load_config() -> Config:
-    missing = [k for k in ("BOT_TOKEN", "ANTHROPIC_API_KEY") if not os.getenv(k)]
+    missing = [k for k in ("BOT_TOKEN", "ANTHROPIC_API_KEY", "DATABASE_URL") if not os.getenv(k)]
     if missing:
         raise RuntimeError(
             "Не заданы переменные окружения: " + ", ".join(missing)
-            + ". Скопируйте .env.example в .env или добавьте их в Railway → Variables."
+            + ". Локально — скопируйте .env.example в .env. На Railway — добавьте их в Variables "
+            "(для DATABASE_URL: + New → Database → PostgreSQL и в Variables воркера "
+            "значение ${{Postgres.DATABASE_URL}})."
         )
     admins = _parse_ids(os.getenv("ADMIN_IDS", ""))
     allowed = _parse_ids(os.getenv("ALLOWED_IDS", ""))
@@ -56,7 +58,7 @@ def load_config() -> Config:
         admin_ids=admins,
         # Если список непустой, бот отвечает только этим людям (и админам).
         allowed_ids=(allowed | admins) if allowed else frozenset(),
-        db_path=os.getenv("DB_PATH", "data/bot.db"),
+        database_url=os.environ["DATABASE_URL"],
         timezone=os.getenv("TZ_NAME", "UTC"),
         image_max_side=int(os.getenv("IMAGE_MAX_SIDE", "1024")),
     )

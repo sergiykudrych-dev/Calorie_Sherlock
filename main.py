@@ -402,7 +402,7 @@ async def on_other(message: Message) -> None:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load_config()
-    db = Database(cfg.db_path)
+    db = Database(cfg.database_url)
     await db.connect()
     ai = AIClient(cfg)
 
