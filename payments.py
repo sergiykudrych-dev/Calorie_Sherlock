@@ -269,6 +269,7 @@ ADMIN_PANEL = (
     "/setprice &lt;m1|m3|y1&gt; &lt;звёзд&gt; — цена одной командой\n"
     "/premiumtext — тексты меню Premium\n"
     "/grant &lt;id или @ник&gt; &lt;дней&gt; — выдать Premium бесплатно\n"
+    "/revoke &lt;id или @ник&gt; [дней] — забрать Premium (весь или часть дней)\n"
     "/gift &lt;дней&gt; [мест] — ссылка-подарок на Premium (по умолчанию 1 место)\n"
     "/gifts — список ссылок и сколько раз использованы\n"
     "/delgift &lt;код&gt; — отключить ссылку\n"
@@ -425,6 +426,39 @@ async def cmd_grant(message: Message, command: CommandObject, bot: Bot, db: Data
                                     f"<b>{fmt_date(until, cfg.timezone)}</b>. Рецепты и {cfg.premium_daily_limit} разборов в день уже доступны.")
     except Exception:  # noqa: BLE001 — человек мог не запускать бота или заблокировать его
         await message.answer("ℹ️ Сообщить ему не получилось (он не запускал бота), но Premium выдан.")
+
+
+async def resolve_user(db: Database, who: str) -> int | None:
+    if who.lstrip("-").isdigit():
+        return int(who)
+    return await db.find_user_by_username(who)
+
+
+@router.message(Command("revoke"))
+async def cmd_revoke(message: Message, command: CommandObject, db: Database, cfg: Config) -> None:
+    """/revoke <id или @ник> [дней] — забрать Premium целиком или убавить дни."""
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    args = (command.args or "").split()
+    days = parse_days(args[1]) if len(args) == 2 else None
+    if len(args) not in (1, 2) or (len(args) == 2 and days is None):
+        await message.answer("Формат: /revoke &lt;id или @ник&gt; — забрать весь Premium\n"
+                             "или /revoke &lt;id или @ник&gt; &lt;дней&gt; — убрать часть дней.")
+        return
+    uid = await resolve_user(db, args[0])
+    if uid is None:
+        await message.answer(f"Не нашёл {esc(args[0])}: человек ещё не писал боту. Используй числовой ID.")
+        return
+    before = await db.get_premium_until(uid)
+    if before is None:
+        await message.answer(f"У {esc(args[0])} и так нет Premium.")
+        return
+    until = await db.revoke_premium(uid, days)
+    if until is None:
+        await message.answer(f"🚫 Premium у {esc(args[0])} снят полностью.")
+    else:
+        await message.answer(f"✂️ У {esc(args[0])} убрано {days} дн. Теперь Premium до {fmt_date(until, cfg.timezone)}.")
 
 
 # ---------------------------------------------------------------- подарки: ссылки на Premium

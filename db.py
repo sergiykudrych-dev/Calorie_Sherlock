@@ -381,6 +381,16 @@ class Database:
             async with conn.transaction():
                 return await self._extend_premium(conn, user_id, days)
 
+    async def revoke_premium(self, user_id: int, days: int | None = None) -> datetime | None:
+        """Снимает Premium целиком (days=None) или убавляет дни. Возвращает новую дату окончания или None."""
+        if days is None:
+            await self.pool.execute("UPDATE users SET premium_until = NULL WHERE user_id = $1", user_id)
+            return None
+        return await self.pool.fetchval(
+            "UPDATE users SET premium_until = CASE WHEN premium_until - make_interval(hours => $2::int * 24) > now() "
+            "THEN premium_until - make_interval(hours => $2::int * 24) END "
+            "WHERE user_id = $1 RETURNING premium_until", user_id, days)
+
     async def get_payment(self, charge_id: str) -> asyncpg.Record | None:
         return await self.pool.fetchrow("SELECT * FROM payments WHERE charge_id = $1", charge_id)
 

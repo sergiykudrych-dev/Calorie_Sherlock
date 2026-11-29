@@ -446,3 +446,21 @@ def test_referrals():
         await db.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
+def test_revoke_premium():
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        await db.pool.execute("DELETE FROM users WHERE user_id = 811")
+        await db.grant_premium(811, 10)
+        until = await db.revoke_premium(811, 4)
+        assert until is not None and await db.get_premium_until(811) is not None
+        assert await db.revoke_premium(811, 30) is None          # убавили больше, чем было
+        assert await db.get_premium_until(811) is None
+        await db.grant_premium(811, 5)
+        assert await db.revoke_premium(811) is None and await db.get_premium_until(811) is None
+        await db.close()
+
+    asyncio.run(run())
