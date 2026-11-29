@@ -13,11 +13,20 @@ BTN_ADMIN = "🛠 Админ"
 MENU_BUTTONS = frozenset({BTN_PHOTO, BTN_TODAY, BTN_GOAL, BTN_HELP, BTN_PREMIUM, BTN_RECIPE, BTN_ADMIN})
 
 
+PRIMARY, SUCCESS, DANGER = "primary", "success", "danger"   # синий, зелёный, красный (Bot API 9.4+)
+
+
+def ib(text: str, data: str | None = None, style: str | None = None, **kw) -> InlineKeyboardButton:
+    """Inline-кнопка с необязательным цветом: главное — синим, «да/купить» — зелёным, «удалить» — красным."""
+    return InlineKeyboardButton(text=text, callback_data=data, style=style, **kw)
+
+
 def main_menu(admin: bool = False) -> ReplyKeyboardMarkup:
     rows = [
-        [KeyboardButton(text=BTN_PHOTO), KeyboardButton(text=BTN_RECIPE)],
-        [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_GOAL)],
-        [KeyboardButton(text=BTN_PREMIUM), KeyboardButton(text=BTN_HELP)],
+        [KeyboardButton(text=BTN_PHOTO, style=PRIMARY)],            # главное действие — широкая синяя кнопка
+        [KeyboardButton(text=BTN_RECIPE), KeyboardButton(text=BTN_TODAY)],
+        [KeyboardButton(text=BTN_GOAL), KeyboardButton(text=BTN_HELP)],
+        [KeyboardButton(text=BTN_PREMIUM, style=SUCCESS)],
     ]
     if admin:
         rows.append([KeyboardButton(text=BTN_ADMIN)])
@@ -30,36 +39,33 @@ def main_menu(admin: bool = False) -> ReplyKeyboardMarkup:
 
 def result_kb(analysis_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Добавить в дневник", callback_data=f"add:{analysis_id}")],
-        [
-            InlineKeyboardButton(text="⚖️ Указать вес", callback_data=f"w:{analysis_id}"),
-            InlineKeyboardButton(text="✏️ Исправить", callback_data=f"fx:{analysis_id}"),
-        ],
-        [InlineKeyboardButton(text="🗑 Отмена", callback_data=f"x:{analysis_id}")],
+        [ib("✅ Добавить в дневник", f"add:{analysis_id}", SUCCESS)],
+        [ib("⚖️ Указать вес", f"w:{analysis_id}"), ib("✏️ Исправить", f"fx:{analysis_id}")],
+        [ib("🗑 Отмена", f"x:{analysis_id}", DANGER)],
     ])
 
 
 def today_kb(has_entries: bool) -> InlineKeyboardMarkup | None:
     if not has_entries:
         return None
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="↩️ Удалить последнюю", callback_data="del_last"),
-        InlineKeyboardButton(text="🧹 Очистить день", callback_data="clear_ask"),
-    ]])
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [ib("↩️ Удалить последнюю", "del_last")],
+        [ib("🧹 Очистить день", "clear_ask", DANGER)],
+    ])
 
 
 def confirm_clear_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Да, очистить", callback_data="clear_yes"),
-        InlineKeyboardButton(text="Нет", callback_data="clear_no"),
+        ib("↩️ Нет, оставить", "clear_no"),
+        ib("🧹 Да, очистить", "clear_yes", DANGER),
     ]])
 
 
 def goal_kb() -> InlineKeyboardMarkup:
     presets = [1500, 1800, 2000, 2200, 2500]
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=str(p), callback_data=f"goal:{p}") for p in presets],
-        [InlineKeyboardButton(text="✍️ Ввести своё", callback_data="goal:custom")],
+        [ib(f"{p}", f"goal:{p}") for p in presets],
+        [ib("✍️ Ввести своё", "goal:custom", PRIMARY)],
     ])
 
 
@@ -71,53 +77,49 @@ def premium_kb(plans) -> InlineKeyboardMarkup:
         label = f"{p.title} — {p.stars} ⭐"
         if p.months > 1 and savings_stars(p, plans) > 0:
             label += f" (−{savings_percent(p, plans)}%)"
-        rows.append([InlineKeyboardButton(text=label, callback_data=f"buy:{p.id}")])
+        rows.append([ib(label, f"buy:{p.id}", SUCCESS)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def prices_kb(plans) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text=f"✏️ {p.title}: {p.stars} ⭐", callback_data=f"price:{p.id}")]
+        [ib(f"✏️ {p.title}: {p.stars} ⭐", f"price:{p.id}")]
         for p in plans
     ]
-    rows.append([InlineKeyboardButton(text="↩️ Вернуть цены по умолчанию", callback_data="price_reset")])
+    rows.append([ib("↩️ Вернуть цены по умолчанию", "price_reset", DANGER)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def premium_text_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✏️ Описание (над тарифами)", callback_data="ptext:intro")],
-        [InlineKeyboardButton(text="✏️ Подпись (под тарифами)", callback_data="ptext:footer")],
-        [InlineKeyboardButton(text="↩️ Вернуть тексты по умолчанию", callback_data="ptext_reset")],
+        [ib("✏️ Описание (над тарифами)", "ptext:intro")],
+        [ib("✏️ Подпись (под тарифами)", "ptext:footer")],
+        [ib("↩️ Вернуть тексты по умолчанию", "ptext_reset", DANGER)],
     ])
 
 
 def admin_kb(web_url: str = "") -> InlineKeyboardMarkup:
     stats_btn = (
-        InlineKeyboardButton(text="📈 Статистика (приложение)", web_app=WebAppInfo(url=web_url + "/"))
-        if web_url else InlineKeyboardButton(text="📈 Статистика", callback_data="adm:stats")
+        ib("📈 Статистика (приложение)", style=PRIMARY, web_app=WebAppInfo(url=web_url + "/"))
+        if web_url else ib("📈 Статистика", "adm:stats", PRIMARY)
     )
     return InlineKeyboardMarkup(inline_keyboard=[
         [stats_btn],
-        [InlineKeyboardButton(text="💰 Цены Premium", callback_data="adm:prices"),
-         InlineKeyboardButton(text="📝 Тексты меню", callback_data="adm:texts")],
-        [InlineKeyboardButton(text="🎁 Ссылка на Premium", callback_data="adm:gift")],
-        [InlineKeyboardButton(text="📊 Статистика моделей", callback_data="adm:bench")],
+        [ib("💰 Цены Premium", "adm:prices"), ib("📝 Тексты меню", "adm:texts")],
+        [ib("🎁 Ссылка на Premium", "adm:gift", SUCCESS)],
+        [ib("📊 Статистика моделей", "adm:bench")],
     ])
 
 
 def premium_prompt_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⭐ Premium — больше разборов", callback_data="premium")]
+        [ib("⭐ Premium — больше разборов", "premium", SUCCESS)]
     ])
 
 
 def recipe_kb(recipe_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="⚖️ Вес готового", callback_data=f"rc:{recipe_id}"),
-            InlineKeyboardButton(text="🍽 Порции", callback_data=f"rp:{recipe_id}"),
-        ],
-        [InlineKeyboardButton(text="✅ Съел(а) — в дневник", callback_data=f"re:{recipe_id}")],
-        [InlineKeyboardButton(text="🗑 Отмена", callback_data=f"rx:{recipe_id}")],
+        [ib("✅ Съел(а) — в дневник", f"re:{recipe_id}", SUCCESS)],
+        [ib("⚖️ Вес готового", f"rc:{recipe_id}"), ib("🍽 Порции", f"rp:{recipe_id}")],
+        [ib("🗑 Отмена", f"rx:{recipe_id}", DANGER)],
     ])
