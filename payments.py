@@ -11,7 +11,8 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
+from aiogram.types import (CallbackQuery, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup,
+                           LabeledPrice, Message, PreCheckoutQuery)
 
 from common import ref_days
 from config import Config
@@ -453,7 +454,11 @@ async def cmd_users(message: Message, command: CommandObject, db: Database, cfg:
         tail = f"⭐ до {prem:%d.%m.%Y}" if prem and prem > now else "—"
         lines.append(f"<code>{r['user_id']}</code> · {nick} · {tail}")
     head = "👥 Найдено:" if command.args else "👥 Последние пользователи:"
-    await message.answer(head + "\n\n" + "\n".join(lines) + "\n\nНажми на ID, чтобы скопировать.")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text=f"📋 {r['user_id']}" + (f" · @{r['username']}" if r["username"] else ""),
+        copy_text=CopyTextButton(text=str(r["user_id"])))] for r in rows])
+    await message.answer(head + "\n\n" + "\n".join(lines) + "\n\nНажми на кнопку с ID — он скопируется.",
+                         reply_markup=kb)
 
 
 @router.message(Command("revoke"))
