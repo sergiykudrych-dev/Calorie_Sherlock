@@ -15,10 +15,10 @@ from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 from config import Config
 from db import Database
 from formatting import esc
-from keyboards import BTN_PREMIUM, MENU_BUTTONS, premium_kb, prices_kb
+from keyboards import BTN_PREMIUM, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
 from premium import (
     DEFAULT_PLANS, MAX_STARS, MIN_STARS, default_plan, get_plan, make_payload, parse_payload,
-    per_month, savings_percent, savings_stars, with_prices,
+    savings_percent, savings_stars, with_prices,
 )
 
 log = logging.getLogger("sherlock.pay")
@@ -31,6 +31,10 @@ class PriceFlow(StatesGroup):
     value = State()
 
 
+class TextFlow(StatesGroup):
+    value = State()
+
+
 async def load_plans(db: Database):
     """Актуальные тарифы: цены по умолчанию + изменения, сделанные админом."""
     return with_prices(await db.get_prices())
@@ -40,31 +44,41 @@ def fmt_date(dt: datetime, tz: str) -> str:
     return dt.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y")
 
 
-def premium_text(cfg: Config, until: datetime | None, plans) -> str:
+DEFAULT_FOOTER = "Оплата звёздами Telegram. Автопродления нет: при повторной покупке срок просто добавляется."
+TEXT_LABELS = {"intro": "описание над тарифами", "footer": "подпись под тарифами"}
+MAX_TEXT = 1500
+
+
+def default_intro(cfg: Config) -> str:
+    lines = [
+        f"Вместо {cfg.daily_limit} разборов в день — <b>{cfg.premium_daily_limit}</b>.",
+        "🍳 Расчёт рецептов (калории блюда, на 100 г, ужарка) — только в Premium.",
+    ]
+    if cfg.escalation_mode == "premium" and cfg.escalation_model:
+        lines.append("Для сложных блюд бот подключает более сильную модель — результат точнее.")
+    return "\n".join(lines)
+
+
+def premium_text(cfg: Config, until: datetime | None, plans, intro: str | None = None,
+                 footer: str | None = None) -> str:
     lines = ["⭐ <b>Calorie Sherlock Premium</b>", ""]
     if until:
         lines += [f"✅ Premium активен до <b>{fmt_date(until, cfg.timezone)}</b>", ""]
-    lines.append(f"Вместо {cfg.daily_limit} разборов в день — <b>{cfg.premium_daily_limit}</b>.")
-    lines.append("🍳 Расчёт рецептов (калории блюда, на 100 г, ужарка) — только в Premium.")
-    if cfg.escalation_mode == "premium" and cfg.escalation_model:
-        lines.append("Для сложных блюд бот подключает более сильную модель — результат точнее.")
-    lines.append("")
+    lines += [intro or default_intro(cfg), ""]
     for p in plans:
         line = f"• <b>{p.title}</b> — {p.stars} ⭐"
         if p.months > 1 and savings_stars(p, plans) > 0:
-            line += f"\n   выгода {savings_stars(p, plans)} ⭐ (−{savings_percent(p, plans)}%) · {per_month(p)} ⭐ в месяц"
+            line += f"\n   выгода {savings_stars(p, plans)} ⭐ (−{savings_percent(p, plans)}%)"
         lines.append(line)
-    lines += [
-        "",
-        "Оплата звёздами Telegram. Автопродления нет: при повторной покупке срок просто добавляется.",
-    ]
+    lines += ["", footer or DEFAULT_FOOTER]
     return "\n".join(lines)
 
 
 async def send_premium_menu(message: Message, db: Database, cfg: Config, user_id: int) -> None:
     plans = await load_plans(db)
     until = await db.get_premium_until(user_id)
-    await message.answer(premium_text(cfg, until, plans), reply_markup=premium_kb(plans))
+    text = premium_text(cfg, until, plans, await db.get_setting("text:intro"), await db.get_setting("text:footer"))
+    await message.answer(text, reply_markup=premium_kb(plans))
 
 
 @router.message(Command("premium"))
@@ -237,6 +251,63 @@ async def cmd_setprice(message: Message, command: CommandObject, db: Database, c
         return
     await db.set_price(args[0], int(args[1]))
     await send_prices(message, db)
+
+
+# ---------------------------------------------------------------- админам: тексты меню
+
+@router.message(Command("premiumtext"))
+async def cmd_premiumtext(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    plans = await load_plans(db)
+    await message.answer(
+        "Так сейчас выглядит меню /premium:\n\n"
+        + premium_text(cfg, None, plans, await db.get_setting("text:intro"), await db.get_setting("text:footer")),
+        reply_markup=premium_text_kb(),
+    )
+
+
+@router.callback_query(F.data.startswith("ptext:"))
+async def cb_ptext(cb: CallbackQuery, state: FSMContext, cfg: Config) -> None:
+    part = cb.data.split(":", 1)[1]
+    if cb.from_user.id not in cfg.admin_ids or part not in TEXT_LABELS:
+        await cb.answer("Нет такой команды", show_alert=True)
+        return
+    await state.set_state(TextFlow.value)
+    await state.update_data(part=part)
+    await cb.message.answer(
+        f"Пришли новый текст: {TEXT_LABELS[part]}. Можно форматировать (жирный, курсив) прямо в Telegram, "
+        f"до {MAX_TEXT} символов. /cancel — отмена."
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "ptext_reset")
+async def cb_ptext_reset(cb: CallbackQuery, db: Database, cfg: Config) -> None:
+    if cb.from_user.id not in cfg.admin_ids:
+        await cb.answer("Нет такой команды", show_alert=True)
+        return
+    await db.delete_setting("text:intro")
+    await db.delete_setting("text:footer")
+    await cb.answer("Тексты сброшены")
+    await cb.message.answer("↩️ Тексты возвращены по умолчанию. Смотри /premium.")
+
+
+@router.message(TextFlow.value, F.text, ~F.text.startswith("/"), ~F.text.in_(MENU_BUTTONS))
+async def on_ptext_value(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
+    if message.from_user.id not in cfg.admin_ids:
+        await state.clear()
+        await message.answer(ADMIN_ONLY)
+        return
+    if len(message.html_text) > MAX_TEXT:
+        await message.answer(f"Слишком длинно: максимум {MAX_TEXT} символов. Сократи и пришли снова.")
+        return
+    part = (await state.get_data())["part"]
+    await state.clear()
+    await db.set_setting(f"text:{part}", message.html_text)
+    await message.answer("✅ Текст обновлён. Проверь: /premium")
 
 
 # ---------------------------------------------------------------- админам: выдача и возврат

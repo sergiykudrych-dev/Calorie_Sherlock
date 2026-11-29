@@ -304,6 +304,18 @@ class Database:
                 return True
 
     # --- настройки (цены Premium, правятся админом в боте) ---
+    async def get_setting(self, key: str) -> str | None:
+        return await self.pool.fetchval("SELECT value FROM settings WHERE key = $1", key)
+
+    async def set_setting(self, key: str, value: str) -> None:
+        await self.pool.execute(
+            "INSERT INTO settings (key, value) VALUES ($1, $2) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", key, value,
+        )
+
+    async def delete_setting(self, key: str) -> None:
+        await self.pool.execute("DELETE FROM settings WHERE key = $1", key)
+
     async def get_prices(self) -> dict[str, int]:
         rows = await self.pool.fetch("SELECT key, value FROM settings WHERE key LIKE 'price:%'")
         return {r["key"].split(":", 1)[1]: int(r["value"]) for r in rows}

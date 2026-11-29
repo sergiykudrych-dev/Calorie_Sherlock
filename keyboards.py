@@ -80,6 +80,14 @@ def prices_kb(plans) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def premium_text_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✏️ Описание (над тарифами)", callback_data="ptext:intro")],
+        [InlineKeyboardButton(text="✏️ Подпись (под тарифами)", callback_data="ptext:footer")],
+        [InlineKeyboardButton(text="↩️ Вернуть тексты по умолчанию", callback_data="ptext_reset")],
+    ])
+
+
 def premium_prompt_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⭐ Premium — больше разборов", callback_data="premium")]
