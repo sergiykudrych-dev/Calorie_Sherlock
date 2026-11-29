@@ -10,7 +10,10 @@ BTN_HELP = "❓ Помощь"
 BTN_PREMIUM = "⭐ Премиум"
 BTN_RECIPE = "🍳 Рецепт"
 BTN_ADMIN = "🛠 Админ"
-MENU_BUTTONS = frozenset({BTN_PHOTO, BTN_TODAY, BTN_GOAL, BTN_HELP, BTN_PREMIUM, BTN_RECIPE, BTN_ADMIN})
+BTN_ADMIN_PANEL = "🛠 Админ-панель"
+BTN_BACK = "← Назад"
+MENU_BUTTONS = frozenset({BTN_PHOTO, BTN_TODAY, BTN_GOAL, BTN_HELP, BTN_PREMIUM, BTN_RECIPE, BTN_ADMIN,
+                          BTN_ADMIN_PANEL, BTN_BACK})
 
 
 PRIMARY, SUCCESS, DANGER = "primary", "success", "danger"   # синий, зелёный, красный (Bot API 9.4+)
@@ -34,6 +37,18 @@ def main_menu(admin: bool = False) -> ReplyKeyboardMarkup:
         keyboard=rows,
         resize_keyboard=True,
         input_field_placeholder="Пришли фото еды 📸 или опиши словами",
+    )
+
+
+def admin_menu(web_url: str) -> ReplyKeyboardMarkup:
+    """Нижнее меню админа: кнопка открывает панель, «Назад» возвращает обычное меню."""
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text=BTN_ADMIN_PANEL, style=PRIMARY, web_app=WebAppInfo(url=web_url + "/"))],
+            [KeyboardButton(text=BTN_BACK)],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder="Админ",
     )
 
 

@@ -18,7 +18,7 @@ from common import ref_days
 from config import Config
 from db import Database
 from formatting import esc, format_bench_stats, format_stats
-from keyboards import BTN_ADMIN, BTN_PREMIUM, admin_entry_kb, admin_kb, main_menu, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
+from keyboards import BTN_ADMIN, BTN_BACK, BTN_PREMIUM, admin_entry_kb, admin_kb, admin_menu, main_menu, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
 from premium import (
     DEFAULT_PLANS, MAX_STARS, MIN_STARS, default_plan, get_plan, make_payload, parse_payload,
     savings_percent, savings_stars, with_prices,
@@ -290,15 +290,26 @@ async def cmd_admin(message: Message, state: FSMContext, cfg: Config) -> None:
         await message.answer(ADMIN_ONLY)
         return
     if cfg.web_url:
-        await message.answer("🛠 <b>Админ</b>\n\nВсё в одном приложении: статистика, люди и Premium, цены и тексты, "
-                             "ссылки и реклама, платежи.", reply_markup=admin_entry_kb(cfg.web_url))
+        text = ("🛠 <b>Админ</b>\n\nВсё в одном приложении: статистика, люди и Premium, цены и тексты, "
+                "ссылки и реклама, платежи.")
+        if (message.text or "").startswith("/"):   # команда: запасной вариант с кнопкой в сообщении
+            await message.answer(text, reply_markup=admin_entry_kb(cfg.web_url))
+        else:                                      # кнопка меню: панель и «Назад» внизу, вместо обычного меню
+            await message.answer(text, reply_markup=admin_menu(cfg.web_url))
         return
-    note = "" if cfg.web_url else (
+    note = (
         "\n\n⚠️ Мини-приложение выключено: бот не видит адрес сайта. Создай домен в Railway "
         "(Settings → Networking → Generate Domain) и, если после перезапуска так же, добавь переменную "
         "<code>WEB_URL</code> со своим адресом https://…"
     )
     await message.answer(ADMIN_PANEL + note, reply_markup=admin_kb(cfg.web_url))
+
+
+@router.message(F.text == BTN_BACK)
+async def btn_back(message: Message, state: FSMContext, cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id in cfg.admin_ids:
+        await message.answer("Главное меню 👇", reply_markup=main_menu(True))
 
 
 @router.callback_query(F.data == "adm:back")
