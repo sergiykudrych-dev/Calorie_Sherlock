@@ -25,7 +25,7 @@ from payments import router as payments_router
 from recipe import looks_like_recipe
 from web import start_web
 from recipes import router as recipes_router, run_recipe
-from referrals import router as referrals_router
+from referrals import gift_button, router as referrals_router
 from formatting import (
     HELP, WELCOME, format_bench_stats, format_compare, format_result,
     format_today, format_week, last_days,
@@ -115,7 +115,7 @@ async def analyze_and_reply(
         )
         return
     analysis_id = await db.save_analysis(user_id, file_id, result)
-    await status.edit_text(format_result(result), reply_markup=result_kb(analysis_id))
+    await status.edit_text(format_result(result), reply_markup=result_kb(analysis_id, await gift_button(message.bot, db, user_id)))
 
 
 async def render_today(db: Database, cfg: Config, user_id: int):
@@ -304,7 +304,8 @@ async def on_weight(message: Message, state: FSMContext, db: Database) -> None:
         return
     scaled = scale_to_weight(row["data"], grams)
     await db.update_analysis(analysis_id, scaled)
-    await message.answer(format_result(scaled), reply_markup=result_kb(analysis_id))
+    await message.answer(format_result(scaled), reply_markup=result_kb(
+        analysis_id, await gift_button(message.bot, db, message.from_user.id)))
 
 
 @router.message(Flow.fix, F.text)

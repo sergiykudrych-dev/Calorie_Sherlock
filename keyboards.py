@@ -37,12 +37,16 @@ def main_menu(admin: bool = False) -> ReplyKeyboardMarkup:
     )
 
 
-def result_kb(analysis_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def result_kb(analysis_id: int, gift: tuple[str, int] | None = None) -> InlineKeyboardMarkup:
+    """gift = (ссылка для «Поделиться», дней Premium) — кнопка «Подарить другу»."""
+    rows = [
         [ib("✅ Добавить в дневник", f"add:{analysis_id}", SUCCESS)],
         [ib("⚖️ Указать вес", f"w:{analysis_id}"), ib("✏️ Исправить", f"fx:{analysis_id}")],
-        [ib("🗑 Отмена", f"x:{analysis_id}", DANGER)],
-    ])
+    ]
+    if gift:
+        rows.append([InlineKeyboardButton(text=f"🎁 Подарить другу {gift[1]} дн. Premium", url=gift[0])])
+    rows.append([ib("🗑 Отмена", f"x:{analysis_id}", DANGER)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def today_kb(has_entries: bool) -> InlineKeyboardMarkup | None:

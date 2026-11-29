@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from urllib.parse import quote
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
@@ -22,6 +23,17 @@ ADMIN_ONLY = "Нет такой команды."
 def share_text(friend_days: int) -> str:
     bonus = f" По моей ссылке +{friend_days} дн. Premium в подарок." if friend_days else ""
     return f"Бот, который считает калории по фото еды 📸 Попробуй!{bonus}"
+
+
+async def gift_button(bot: Bot, db: Database, user_id: int) -> tuple[str, int] | None:
+    """(ссылка для кнопки «Подарить другу», дней) или None, если программа выключена."""
+    friend, _ = await ref_days(db)
+    if friend <= 0:
+        return None
+    link = f"https://t.me/{(await bot.me()).username}?start=ref_{user_id}"
+    text = (f"Дарю тебе {friend} дн. Premium в боте, который считает калории по фото еды 📸 "
+            "Жми по ссылке, это бесплатно!")
+    return f"https://t.me/share/url?url={quote(link, safe='')}&text={quote(text)}", friend
 
 
 async def invite_text(bot: Bot, db: Database, user_id: int) -> tuple[str, str] | None:
