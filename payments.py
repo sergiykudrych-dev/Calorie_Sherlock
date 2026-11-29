@@ -45,6 +45,7 @@ def premium_text(cfg: Config, until: datetime | None, plans) -> str:
     if until:
         lines += [f"✅ Premium активен до <b>{fmt_date(until, cfg.timezone)}</b>", ""]
     lines.append(f"Вместо {cfg.daily_limit} разборов в день — <b>{cfg.premium_daily_limit}</b>.")
+    lines.append("🍳 Расчёт рецептов (калории блюда, на 100 г, ужарка) — только в Premium.")
     if cfg.escalation_mode == "premium" and cfg.escalation_model:
         lines.append("Для сложных блюд бот подключает более сильную модель — результат точнее.")
     lines.append("")

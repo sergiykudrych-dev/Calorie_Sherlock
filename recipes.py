@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, Message
 from aiogram.utils.chat_action import ChatActionSender
 
 from ai import AIClient
-from common import can_escalate, check_limit, download_compressed, explain_error
+from common import can_escalate, check_limit, download_compressed, explain_error, require_premium
 from config import Config, today_str
 from db import Database
 from formatting import format_recipe
@@ -76,6 +76,8 @@ async def cmd_recipe(
     await state.clear()
     uid = message.from_user.id
     await db.ensure_user(uid)
+    if not await require_premium(message, cfg, db, uid):
+        return
     args = (command.args or "").strip() if command else ""
     if args:  # «/recipe курица 500 г, рис 300 г…» — считаем сразу
         if await check_limit(message, cfg, db, uid):
@@ -104,7 +106,7 @@ async def _recipe_from_photo(message, state, bot, db, cfg, ai, extra: str) -> No
     await state.clear()
     uid = message.from_user.id
     await db.ensure_user(uid)
-    if not await check_limit(message, cfg, db, uid):
+    if not await require_premium(message, cfg, db, uid) or not await check_limit(message, cfg, db, uid):
         return
     photo = message.photo[-1]
     try:

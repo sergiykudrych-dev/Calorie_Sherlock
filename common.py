@@ -40,6 +40,22 @@ async def check_limit(message: Message, cfg: Config, db: Database, user_id: int)
     return True
 
 
+async def is_premium(cfg: Config, db: Database, user_id: int) -> bool:
+    return user_id in cfg.admin_ids or await db.get_premium_until(user_id) is not None
+
+
+async def require_premium(message: Message, cfg: Config, db: Database, user_id: int) -> bool:
+    """«Рецепт» — функция только для Premium. Бесплатным показываем предложение купить."""
+    if await is_premium(cfg, db, user_id):
+        return True
+    await message.answer(
+        "🍳 Расчёт рецептов доступен только в Premium.\n"
+        "Бот посчитает всё блюдо, калории на 100 г готового и ужарку.",
+        reply_markup=premium_prompt_kb(),
+    )
+    return False
+
+
 async def can_escalate(cfg: Config, db: Database, user_id: int) -> bool:
     """Можно ли при низкой уверенности повторить запрос на сильной модели (ESCALATION_MODE)."""
     if cfg.escalation_mode == "off" or not cfg.escalation_model:

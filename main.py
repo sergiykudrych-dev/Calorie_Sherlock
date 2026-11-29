@@ -19,7 +19,7 @@ from aiogram.utils.chat_action import ChatActionSender
 
 from ai import AIClient, scale_to_weight
 from config import Config, load_config, today_str
-from common import can_escalate, check_limit, download_compressed, explain_error
+from common import can_escalate, check_limit, download_compressed, explain_error, is_premium
 from db import Database
 from payments import router as payments_router
 from recipe import looks_like_recipe
@@ -426,7 +426,7 @@ async def on_text(message: Message, db: Database, cfg: Config, ai: AIClient) -> 
     await db.ensure_user(uid)
     if not await check_limit(message, cfg, db, uid):
         return
-    if looks_like_recipe(text):  # три и больше продуктов с граммами — это рецепт, а не одно блюдо
+    if looks_like_recipe(text) and await is_premium(cfg, db, uid):  # Premium: три и больше продуктов с граммами — это рецепт, а не одно блюдо
         await run_recipe(message, cfg=cfg, db=db, ai=ai, user_id=uid,
                          file_id=None, image=None, text=text[:3000])
         return
