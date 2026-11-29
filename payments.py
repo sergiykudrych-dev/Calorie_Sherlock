@@ -279,7 +279,12 @@ async def cmd_admin(message: Message, state: FSMContext, cfg: Config) -> None:
     if message.from_user.id not in cfg.admin_ids:
         await message.answer(ADMIN_ONLY)
         return
-    await message.answer(ADMIN_PANEL, reply_markup=admin_kb(cfg.web_url))
+    note = "" if cfg.web_url else (
+        "\n\n⚠️ Мини-приложение выключено: бот не видит адрес сайта. Создай домен в Railway "
+        "(Settings → Networking → Generate Domain) и, если после перезапуска так же, добавь переменную "
+        "<code>WEB_URL</code> со своим адресом https://…"
+    )
+    await message.answer(ADMIN_PANEL + note, reply_markup=admin_kb(cfg.web_url))
 
 
 @router.message(Command("stats"))
