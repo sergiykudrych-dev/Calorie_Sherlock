@@ -21,9 +21,9 @@ h2{font-size:12.5px;font-weight:600;color:var(--hint);text-transform:uppercase;l
 .bar.z{opacity:.25}.axis{display:flex;gap:4px;margin-top:4px;color:var(--hint);font-size:10px}.axis span{flex:1;text-align:center}
 .seg{display:flex;gap:6px;margin:6px 0 8px;overflow-x:auto}.seg div{flex:1;white-space:nowrap;text-align:center;padding:8px 10px;border-radius:11px;background:var(--bg);color:var(--hint);font-size:13px}
 .seg .on{background:var(--acc);color:var(--accx)}
-input,textarea{width:100%;min-width:0;background:var(--sec);color:var(--tx);border:1.5px solid transparent;border-radius:11px;padding:10px 12px;font:inherit;font-size:16px;outline:none}
+input,textarea{width:100%;min-width:0;background:var(--sec);color:var(--tx);border:1.5px solid color-mix(in srgb,var(--hint) 45%,transparent);border-radius:11px;padding:10px 12px;font:inherit;font-size:16px;outline:none}
 input:focus,textarea:focus{border-color:var(--acc)}textarea{min-height:92px;resize:vertical}
-.srch{display:flex;gap:8px;align-items:center;background:var(--bg);border-radius:14px;padding:4px 6px 4px 12px}.srch input{background:none;padding:9px 4px}
+.srch{display:flex;gap:8px;align-items:center;background:var(--bg);border-radius:14px;padding:4px 6px 4px 12px}.srch input{background:none;padding:9px 4px;border-color:transparent}
 .btn{border:0;border-radius:11px;padding:10px 14px;font:inherit;font-weight:600;background:var(--sec);color:var(--tx)}
 .btn.p{background:var(--acc);color:var(--accx)}.btn.g{background:var(--ok);color:#fff}.btn.r{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
 .btn.sm{padding:7px 11px;font-size:13px}.btn:active{opacity:.7}.btn[disabled]{opacity:.5}
@@ -42,10 +42,11 @@ nav .on{color:var(--acc);font-weight:600}
 .sheet.on{transform:none}.grab{width:38px;height:4px;border-radius:3px;background:var(--line);margin:-4px auto 12px}
 .toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-90px);background:#222;color:#fff;padding:10px 16px;border-radius:12px;z-index:20;transition:transform .25s;max-width:90%;text-align:center;font-size:14px}
 .toast.on{transform:translate(-50%,0)}.toast.bad{background:var(--bad)}
+.spin{width:30px;height:30px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;margin:0 auto 12px;animation:sp .8s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
 .note{color:var(--hint);font-size:12.5px;margin:8px 4px 0}a{color:var(--acc)}
 </style></head><body>
 <h1>🕵️ Calorie Sherlock</h1><div class="sub" id="sub">Админ-панель</div>
-<div id="app"><div class="err">Загрузка…</div></div>
+<div id="app"><div class="err"><div class="spin"></div>Загрузка…</div></div>
 <nav id="nav"></nav>
 <div class="shade" id="shade" onclick="closeSheet()"></div><div class="sheet" id="sheet"></div><div class="toast" id="toast"></div>
 <script>
@@ -74,7 +75,11 @@ const who=u=>u.name||(u.username?'@'+u.username:'ID '+(u.id||u.user_id));
 const nick=u=>[u.username?'@'+u.username:'',u.id||u.user_id].filter(Boolean).join(' · ');
 
 function nav(){$('nav').innerHTML=TABS.map(t=>`<div class="${t[0]==tab?'on':''}" onclick="go('${t[0]}')"><i>${t[1]}</i>${t[2]}</div>`).join('')}
-function go(t){tab=t;nav();window.scrollTo(0,0);load()}
+function loader(){$('app').innerHTML='<div class="err"><div class="spin"></div>Загрузка…</div>'}
+function go(t){tab=t;nav();window.scrollTo(0,0);
+ const show={stats:cache.stats&&rStats,premium:cache.prem&&rPremium,links:cache.links&&rLinks}[t];
+ if(show)show();else if(t!=='users')loader();   // уже видели вкладку — сразу показываем прежние данные, пока грузятся новые
+ load()}
 async function load(){
  try{await ({stats:vStats,users:vUsers,premium:vPremium,links:vLinks})[tab]()}
  catch(e){if(e.message!=='forbidden')$('app').innerHTML='<div class="err">Не удалось загрузить.<br><a href="#" onclick="load();return false">Повторить</a></div>'}}
@@ -107,7 +112,7 @@ function rStats(){
 async function vUsers(){
  if(tab!=='users')return;
  $('app').innerHTML=`<div class="srch"><span>🔎</span><input id="q" placeholder="Ник, имя или ID" value="${esc(uq)}" oninput="uqIn(this.value)" autocomplete="off"></div>
- <div class="note" id="ucount"></div><div class="card" id="ulist" style="margin-top:8px"><div class="err">Загрузка…</div></div>`;
+ <div class="note" id="ucount"></div><div class="card" id="ulist" style="margin-top:8px"><div class="err"><div class="spin"></div>Загрузка…</div></div>`;
  await fillUsers()}
 function uqIn(v){uq=v;clearTimeout(tmr);tmr=setTimeout(fillUsers,320)}
 async function fillUsers(){
@@ -171,7 +176,7 @@ function rLinks(){
  $('app').innerHTML=`
  <h2>📣 Рекламные ссылки</h2><div class="card">
  <div class="mut" style="margin-bottom:6px">Отдельная ссылка на каждую рекламу — видно, сколько людей пришло, попробовало и купило.</div>
- <div class="fl"><input id="ad_tag" placeholder="Название: tiktok1" autocapitalize="off"><input id="ad_bonus" type="number" inputmode="numeric" placeholder="Бонус, дн." style="flex:0 0 110px"></div>
+ <div class="fl"><input id="ad_tag" placeholder="Название: tiktok1" autocapitalize="off"><input id="ad_bonus" type="number" inputmode="numeric" placeholder="Дней" style="flex:0 0 90px"></div>
  <div class="btns"><button class="btn p" onclick="mkAd()">Создать рекламную ссылку</button></div>
  <div class="note">Бонус-дни необязательны: если указать, пришедший получит бесплатный Premium.</div></div>
  ${a.ads.map(x=>`<div class="card"><div class="row" style="padding-top:0"><div class="t"><b>${esc(x.tag)}</b>${x.bonus?` <span class="badge">+${x.bonus} дн.</span>`:''}</div>
