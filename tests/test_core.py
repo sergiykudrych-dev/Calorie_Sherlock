@@ -84,3 +84,24 @@ def test_db_flow(tmp_path):
         await db.close()
 
     asyncio.run(run())
+
+
+def test_ask_disables_thinking_for_haiku_and_has_room_for_answer():
+    from types import SimpleNamespace as NS
+    from ai import AIClient
+    from config import Config
+
+    cfg = Config("t", "k", "claude-haiku-5-5", "", 0.55, 20, frozenset(), frozenset(), "x.db", "UTC", 1024)
+    calls = []
+
+    async def fake_create(**kw):
+        calls.append(kw)
+        return NS(stop_reason="end_turn", content=[NS(type="text", text=GOOD)])
+
+    ai = AIClient(cfg)
+    ai.client = NS(messages=NS(create=fake_create))
+    r = asyncio.run(ai.analyze(text="борщ"))
+    assert r["is_food"] and r["model"] == "claude-haiku-5-5"
+    assert calls[0]["max_tokens"] >= 4096
+    assert calls[0]["extra_body"]["thinking"] == {"type": "disabled"}
+    assert calls[0]["extra_body"]["output_config"] == {"effort": "low"}

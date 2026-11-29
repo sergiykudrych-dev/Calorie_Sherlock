@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Any
 
-from anthropic import AsyncAnthropic
+from anthropic import AsyncAnthropic, BadRequestError
 from PIL import Image, ImageOps
 
 from config import Config
@@ -137,14 +137,29 @@ class AIClient:
             prompt = f"Оцени калорийность по описанию:\n<user_text>{text}</user_text>"
         content.append({"type": "text", "text": prompt})
 
+        # У моделей 5.5 размышления включены по умолчанию и считаются в max_tokens:
+        # для простой задачи «фото -> JSON» они не нужны, иначе на ответ не остаётся токенов.
+        extra: dict = {"output_config": {"effort": "low"}}
+        if "haiku" in model:
+            extra["thinking"] = {"type": "disabled"}
+
+        kwargs = dict(
+            model=model,
+            max_tokens=4096,
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": content}],
+        )
         async with self._sem:
-            resp = await self.client.messages.create(
-                model=model,
-                max_tokens=1200,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": content}],
-            )
+            try:
+                resp = await self.client.messages.create(**kwargs, extra_body=extra)
+            except BadRequestError as e:
+                # вдруг модель не принимает эти параметры — пробуем без них
+                log.warning("Параметры effort/thinking отклонены (%s), повторяю без них", e)
+                resp = await self.client.messages.create(**kwargs)
         raw = "".join(b.text for b in resp.content if b.type == "text")
+        if not raw.strip():
+            log.error("Пустой текст в ответе: stop_reason=%s, блоки=%s",
+                      resp.stop_reason, [b.type for b in resp.content])
         result = parse_result(raw)
         result["model"] = model
         return result
