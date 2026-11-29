@@ -112,7 +112,7 @@ def test_ask_disables_thinking_for_haiku_and_has_room_for_answer():
     from ai import AIClient
     from config import Config
 
-    cfg = Config("t", "k", "claude-haiku-5-5", "", 0.55, 20, frozenset(), frozenset(), "postgresql://x", "UTC", 1024)
+    cfg = Config("t", "k", "claude-haiku-5-5", "", ("claude-haiku-5-5",), 0.55, 20, frozenset(), frozenset(), "postgresql://x", "UTC", 1024)
     calls = []
 
     async def fake_create(**kw):
@@ -126,3 +126,55 @@ def test_ask_disables_thinking_for_haiku_and_has_room_for_answer():
     assert calls[0]["max_tokens"] >= 4096
     assert calls[0]["extra_body"]["thinking"] == {"type": "disabled"}
     assert calls[0]["extra_body"]["output_config"] == {"effort": "low"}
+
+
+def test_estimate_cost():
+    from ai import estimate_cost
+    assert abs(estimate_cost("claude-haiku-5-5", 1_000_000, 1_000_000) - 0.60) < 1e-9
+    assert abs(estimate_cost("claude-sonnet-5-5", 1_000_000, 0) - 2.0) < 1e-9
+    assert estimate_cost("unknown", 1000, 1000) == 0.0
+
+
+def test_compare_collects_errors_and_formats():
+    from types import SimpleNamespace as NS
+    from ai import AIClient
+    from config import Config
+    from formatting import format_compare
+
+    cfg = Config("t", "k", "claude-haiku-5-5", "claude-sonnet-5-5", ("claude-haiku-5-5", "claude-sonnet-5-5"),
+                 0.55, 20, frozenset(), frozenset(), "postgresql://x", "UTC", 1024)
+
+    async def fake_create(**kw):
+        if kw["model"] == "claude-sonnet-5-5":
+            raise RuntimeError("boom")
+        return NS(stop_reason="end_turn", content=[NS(type="text", text=GOOD)],
+                  usage=NS(input_tokens=1000, output_tokens=200))
+
+    ai = AIClient(cfg)
+    ai.client = NS(messages=NS(create=fake_create))
+    models = list(cfg.compare_models)
+    results = asyncio.run(ai.compare(models, b"x", None))
+    assert results[0]["cost"] > 0 and results[0]["latency"] >= 0
+    assert isinstance(results[1], RuntimeError)
+    text = format_compare(500, models, results)
+    assert "-20%" in text and "RuntimeError" in text  # 400 против 500
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
+def test_bench_stats():
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        async with db.pool.acquire() as c:
+            await c.execute("TRUNCATE benchmarks")
+        await db.add_benchmark(1, "a", 500, 450, 1.0, 0.001)   # -10%
+        await db.add_benchmark(1, "a", 400, 520, 2.0, 0.001)   # +30%
+        await db.add_benchmark(1, "b", 500, 500, 5.0, 0.01)    # 0%
+        rows = {r["model"]: r for r in await db.bench_stats(1)}
+        assert rows["a"]["n"] == 2 and round(rows["a"]["mape"]) == 20 and round(rows["a"]["within20"]) == 50
+        assert round(rows["b"]["mape"]) == 0 and round(rows["b"]["bias"]) == 0
+        assert [r["model"] for r in await db.bench_stats(1)][0] == "b"  # лучшие сверху
+        assert await db.clear_benchmarks(1) == 3
+        await db.close()
+
+    asyncio.run(run())

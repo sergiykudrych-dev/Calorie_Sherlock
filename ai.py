@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import re
+import time
 from typing import Any
 
 from anthropic import AsyncAnthropic, BadRequestError
@@ -110,6 +111,19 @@ def scale_to_weight(result: dict, new_grams: float) -> dict:
     return out
 
 
+# ---------- цена ----------
+
+# $ за 1 млн токенов (вход, выход). Сверяйте с актуальным прайсом Anthropic.
+PRICES = {"haiku": (0.10, 0.50), "sonnet": (2.0, 10.0), "opus": (4.0, 20.0)}
+
+
+def estimate_cost(model: str, in_tokens: int, out_tokens: int) -> float:
+    for key, (price_in, price_out) in PRICES.items():
+        if key in model:
+            return (in_tokens * price_in + out_tokens * price_out) / 1_000_000
+    return 0.0
+
+
 # ---------- клиент ----------
 
 class AIClient:
@@ -149,6 +163,7 @@ class AIClient:
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": content}],
         )
+        started = time.perf_counter()
         async with self._sem:
             try:
                 resp = await self.client.messages.create(**kwargs, extra_body=extra)
@@ -161,8 +176,24 @@ class AIClient:
             log.error("Пустой текст в ответе: stop_reason=%s, блоки=%s",
                       resp.stop_reason, [b.type for b in resp.content])
         result = parse_result(raw)
+        usage = getattr(resp, "usage", None)
+        in_tok = int(getattr(usage, "input_tokens", 0) or 0)
+        out_tok = int(getattr(usage, "output_tokens", 0) or 0)
         result["model"] = model
+        result["latency"] = round(time.perf_counter() - started, 2)
+        result["cost"] = estimate_cost(model, in_tok, out_tok)
         return result
+
+    async def compare(self, models: list[str], image: bytes | None, text: str | None) -> list:
+        """Один и тот же запрос ко всем моделям (для /compare). Вместо результата может быть исключение."""
+        async def one(model: str):
+            try:
+                return await self._ask(model, image, text)
+            except Exception as e:  # noqa: BLE001 — показываем ошибку рядом с моделью
+                log.exception("compare: ошибка модели %s", model)
+                return e
+
+        return list(await asyncio.gather(*(one(m) for m in models)))
 
     async def analyze(self, *, image: bytes | None = None, text: str | None = None) -> dict:
         if not image and not text:

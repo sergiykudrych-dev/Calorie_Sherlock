@@ -114,3 +114,42 @@ HELP = (
     "/cancel — отменить текущее действие\n\n"
     "<i>Оценка по фото примерная (обычно ±20–30%) и не заменяет совет врача.</i>"
 )
+
+
+def format_compare(true_kcal: float | None, models: list[str], results: list) -> str:
+    lines = ["🧪 <b>Сравнение моделей</b>"]
+    if true_kcal:
+        lines.append(f"Правильный ответ: <b>{true_kcal:.0f} ккал</b>")
+    lines.append("")
+    for model, r in zip(models, results):
+        if isinstance(r, Exception):
+            lines.append(f"• <b>{esc(model)}</b> — ❌ {esc(type(r).__name__)}")
+            continue
+        if not r["is_food"]:
+            lines.append(f"• <b>{esc(model)}</b> — еду не нашла · {r['latency']:.1f} с")
+            continue
+        kcal = r["total"]["kcal"]
+        err = f" ({(kcal - true_kcal) / true_kcal * 100:+.0f}%)" if true_kcal else ""
+        lines.append(
+            f"• <b>{esc(model)}</b> — {kcal:.0f} ккал{err}\n"
+            f"   {esc(r['dish'])} · {r['total']['grams']:.0f} г · {r['latency']:.1f} с · ${r['cost']:.4f}"
+        )
+    if not true_kcal:
+        lines += ["", "<i>Чтобы копить статистику, добавь к подписи правильные ккал: «/compare 650».</i>"]
+    return "\n".join(lines)
+
+
+def format_bench_stats(rows) -> str:
+    if not rows:
+        return "🧪 Статистики пока нет. Пришли фото с подписью «/compare 650» (правильные ккал)."
+    lines = ["🧪 <b>Точность моделей</b>", ""]
+    for r in rows:
+        lines.append(
+            f"<b>{esc(r['model'])}</b> · {r['n']} фото\n"
+            f"   ошибка в среднем: <b>{r['mape']:.0f}%</b> ({r['mae']:.0f} ккал)\n"
+            f"   в пределах ±20%: {r['within20']:.0f}% снимков\n"
+            f"   смещение: {r['bias']:+.0f}% · {r['latency']:.1f} с · ${r['cost']:.4f} за фото"
+        )
+        lines.append("")
+    lines.append("<i>Меньше ошибка — точнее. Смещение «−» = занижает калории. Нужно хотя бы 10–15 фото.</i>")
+    return "\n".join(lines)

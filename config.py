@@ -26,6 +26,7 @@ class Config:
     anthropic_api_key: str
     model: str
     escalation_model: str
+    compare_models: tuple[str, ...]
     confidence_threshold: float
     daily_limit: int
     admin_ids: frozenset[int]
@@ -44,15 +45,22 @@ def load_config() -> Config:
             "(для DATABASE_URL: + New → Database → PostgreSQL и в Variables воркера "
             "значение ${{Postgres.DATABASE_URL}})."
         )
+    model = os.getenv("AI_MODEL", "claude-haiku-5-5")
+    escalation = os.getenv("AI_ESCALATION_MODEL", "claude-sonnet-5-5")
+    default_compare = ",".join(m for m in (model, escalation) if m)
+    compare = tuple(dict.fromkeys(
+        m.strip() for m in os.getenv("COMPARE_MODELS", default_compare).split(",") if m.strip()
+    ))
     admins = _parse_ids(os.getenv("ADMIN_IDS", ""))
     allowed = _parse_ids(os.getenv("ALLOWED_IDS", ""))
     return Config(
         bot_token=os.environ["BOT_TOKEN"],
         anthropic_api_key=os.environ["ANTHROPIC_API_KEY"],
-        model=os.getenv("AI_MODEL", "claude-haiku-5-5"),
+        model=model,
         # Модель посильнее: подключается, только если уверенность основной ниже порога.
         # Пустое значение отключает эскалацию.
-        escalation_model=os.getenv("AI_ESCALATION_MODEL", "claude-sonnet-5-5"),
+        escalation_model=escalation,
+        compare_models=compare,
         confidence_threshold=float(os.getenv("CONFIDENCE_THRESHOLD", "0.55")),
         daily_limit=int(os.getenv("DAILY_LIMIT", "5")),
         admin_ids=admins,

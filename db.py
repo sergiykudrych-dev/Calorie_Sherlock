@@ -34,6 +34,16 @@ CREATE TABLE IF NOT EXISTS entries (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_entries_user_day ON entries (user_id, day);
+CREATE TABLE IF NOT EXISTS benchmarks (
+    id        BIGSERIAL PRIMARY KEY,
+    user_id   BIGINT NOT NULL,
+    model     TEXT NOT NULL,
+    true_kcal DOUBLE PRECISION NOT NULL,
+    pred_kcal DOUBLE PRECISION NOT NULL,
+    latency   DOUBLE PRECISION NOT NULL,
+    cost      DOUBLE PRECISION NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS usage (
     user_id BIGINT NOT NULL,
     day     DATE NOT NULL,
@@ -186,3 +196,30 @@ class Database:
             user_id, [_d(d) for d in days],
         )
         return {r["day"].isoformat(): float(r["kcal"]) for r in rows}
+
+    # --- сравнение моделей (/compare) ---
+    async def add_benchmark(
+        self, user_id: int, model: str, true_kcal: float, pred_kcal: float, latency: float, cost: float
+    ) -> None:
+        await self.pool.execute(
+            "INSERT INTO benchmarks (user_id, model, true_kcal, pred_kcal, latency, cost) "
+            "VALUES ($1, $2, $3, $4, $5, $6)",
+            user_id, model, true_kcal, pred_kcal, latency, cost,
+        )
+
+    async def bench_stats(self, user_id: int) -> list[asyncpg.Record]:
+        return list(await self.pool.fetch(
+            "SELECT model, COUNT(*) AS n, "
+            "AVG(ABS(pred_kcal - true_kcal) / true_kcal) * 100 AS mape, "
+            "AVG(ABS(pred_kcal - true_kcal)) AS mae, "
+            "AVG((pred_kcal - true_kcal) / true_kcal) * 100 AS bias, "
+            "AVG((ABS(pred_kcal - true_kcal) / true_kcal <= 0.2)::int) * 100 AS within20, "
+            "AVG(cost) AS cost, AVG(latency) AS latency "
+            "FROM benchmarks WHERE user_id = $1 AND true_kcal > 0 "
+            "GROUP BY model ORDER BY mape",
+            user_id,
+        ))
+
+    async def clear_benchmarks(self, user_id: int) -> int:
+        status = await self.pool.execute("DELETE FROM benchmarks WHERE user_id = $1", user_id)
+        return _affected(status)

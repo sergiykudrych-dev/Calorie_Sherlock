@@ -21,7 +21,10 @@ from aiogram.utils.chat_action import ChatActionSender
 from ai import AIClient, compress_image, scale_to_weight
 from config import Config, load_config, today_str
 from db import Database
-from formatting import HELP, WELCOME, esc, format_result, format_today, format_week, last_days
+from formatting import (
+    HELP, WELCOME, esc, format_bench_stats, format_compare, format_result,
+    format_today, format_week, last_days,
+)
 from keyboards import (
     BTN_GOAL, BTN_HELP, BTN_PHOTO, BTN_TODAY,
     confirm_clear_kb, goal_kb, main_menu, result_kb, today_kb,
@@ -349,6 +352,58 @@ async def on_goal_text(message: Message, state: FSMContext, db: Database) -> Non
     await db.set_goal(message.from_user.id, goal)
     await state.clear()
     await message.answer(f"🎯 Цель установлена: <b>{goal} ккал</b> в день.", reply_markup=main_menu())
+
+
+# ---------------------------------------------------------------- сравнение моделей (только админы)
+
+ADMIN_ONLY = "🔒 Команда только для админов: добавь свой Telegram ID в переменную ADMIN_IDS."
+
+
+@router.message(F.photo, F.caption.startswith("/compare"))
+async def on_compare(
+    message: Message, state: FSMContext, bot: Bot, db: Database, cfg: Config, ai: AIClient
+) -> None:
+    """Фото с подписью «/compare 650»: прогоняет снимок через все модели и копит статистику."""
+    await state.clear()
+    uid = message.from_user.id
+    if uid not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    m = re.search(r"\d+(?:[.,]\d+)?", message.caption)
+    true_kcal = float(m.group().replace(",", ".")) if m else None
+    status = await message.answer("🧪 Сравниваю модели…")
+    try:
+        image = await download_compressed(bot, message.photo[-1].file_id, cfg.image_max_side)
+    except Exception:
+        log.exception("compare: не удалось скачать фото")
+        await status.edit_text("😕 Не смог открыть фото.")
+        return
+    models = list(cfg.compare_models)
+    results = await ai.compare(models, image, None)
+    if true_kcal:
+        for model, r in zip(models, results):
+            if not isinstance(r, Exception) and r["is_food"]:
+                await db.add_benchmark(uid, model, true_kcal, r["total"]["kcal"], r["latency"], r["cost"])
+    await status.edit_text(format_compare(true_kcal, models, results))
+
+
+@router.message(Command("benchstats"))
+async def cmd_benchstats(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    await message.answer(format_bench_stats(await db.bench_stats(message.from_user.id)))
+
+
+@router.message(Command("benchreset"))
+async def cmd_benchreset(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    n = await db.clear_benchmarks(message.from_user.id)
+    await message.answer(f"🧹 Статистика сравнения очищена ({n} записей).")
 
 
 # ---------------------------------------------------------------- фото и текст с едой
