@@ -21,6 +21,7 @@ from ai import AIClient, scale_to_weight
 from config import Config, load_config, today_str
 from common import can_escalate, check_limit, download_compressed, explain_error, is_premium, reward_referrer
 from db import Database
+from nutrition import parse_number, targets
 from payments import router as payments_router
 from recipe import looks_like_recipe
 from web import start_web
@@ -32,7 +33,7 @@ from formatting import (
 )
 from keyboards import (
     BTN_GOAL, BTN_HELP, BTN_PHOTO, BTN_TODAY,
-    confirm_clear_kb, goal_kb, main_menu, result_kb, today_kb,
+    calc_result_kb, confirm_clear_kb, goal_kb, main_menu, result_kb, sex_kb, today_kb,
 )
 
 log = logging.getLogger("sherlock")
@@ -43,6 +44,9 @@ class Flow(StatesGroup):
     weight = State()
     fix = State()
     goal = State()
+    calc_age = State()
+    calc_weight = State()
+    calc_height = State()
 
 
 # ---------------------------------------------------------------- доступ
@@ -200,10 +204,66 @@ async def cb_goal(cb: CallbackQuery, state: FSMContext, db: Database) -> None:
         await cb.message.answer("Напиши цель числом, например 1900 (/cancel — отмена).")
         await cb.answer()
         return
+    if value == "calc":
+        await state.clear()
+        await cb.message.answer("🧮 Посчитаю норму калорий. Отвечай на вопросы (/cancel — отмена).\n\n<b>Твой пол?</b>",
+                                reply_markup=sex_kb())
+        await cb.answer()
+        return
     goal = int(value)
     await db.set_goal(cb.from_user.id, goal)
     await safe_edit(cb.message, f"🎯 Цель установлена: <b>{goal} ккал</b> в день.")
     await cb.answer("Готово")
+
+
+@router.callback_query(F.data.in_({"calc:m", "calc:f"}))
+async def cb_calc_sex(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.update_data(sex=cb.data[-1])
+    await state.set_state(Flow.calc_age)
+    await safe_edit(cb.message, "🧮 Пол: <b>" + ("мужской" if cb.data[-1] == "m" else "женский") + "</b>")
+    await cb.message.answer("<b>Сколько тебе лет?</b> Например: 30")
+    await cb.answer()
+
+
+@router.message(Flow.calc_age, F.text, ~F.text.startswith("/"))
+async def on_calc_age(message: Message, state: FSMContext) -> None:
+    age = parse_number(message.text, 14, 100)
+    if age is None:
+        await message.answer("Напиши возраст числом от 14 до 100. /cancel — отмена.")
+        return
+    await state.update_data(age=int(age))
+    await state.set_state(Flow.calc_weight)
+    await message.answer("<b>Твой вес в кг?</b> Например: 72 или 72,5")
+
+
+@router.message(Flow.calc_weight, F.text, ~F.text.startswith("/"))
+async def on_calc_weight(message: Message, state: FSMContext) -> None:
+    weight = parse_number(message.text, 30, 300)
+    if weight is None:
+        await message.answer("Напиши вес числом в кг, от 30 до 300. /cancel — отмена.")
+        return
+    await state.update_data(weight=weight)
+    await state.set_state(Flow.calc_height)
+    await message.answer("<b>Твой рост в см?</b> Например: 175")
+
+
+@router.message(Flow.calc_height, F.text, ~F.text.startswith("/"))
+async def on_calc_height(message: Message, state: FSMContext) -> None:
+    height = parse_number(message.text, 120, 230)
+    if height is None:
+        await message.answer("Напиши рост числом в см, от 120 до 230. /cancel — отмена.")
+        return
+    d = await state.get_data()
+    await state.clear()
+    t = targets(d["sex"], d["age"], d["weight"], height)
+    await message.answer(
+        f"🧮 <b>Готово!</b>\n\n"
+        f"Организм в покое тратит около <b>{t['bmr']} ккал</b>, "
+        f"а с обычной активностью — около <b>{t['keep']} ккал</b> в день.\n\n"
+        f"Выбери цель, и я её поставлю:",
+        reply_markup=calc_result_kb(t),
+    )
+    await message.answer("Это ориентир, не медицинская рекомендация.")
 
 
 @router.callback_query(F.data.startswith("add:"))

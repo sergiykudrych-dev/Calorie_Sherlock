@@ -573,3 +573,14 @@ def test_admin_token():
     assert verify_admin_token(t.replace("42.", "43."), "tok", now=1500) is None
     assert verify_admin_token(t, "tok", now=1000 + 8 * 24 * 3600) is None
     assert verify_admin_token("мусор", "tok") is None
+
+
+def test_nutrition():
+    from nutrition import parse_number, targets
+    t = targets("m", 30, 80, 180)          # Миффлин: 10*80+6.25*180-5*30+5 = 1780
+    assert t["bmr"] == 1780 and t["keep"] == 2450
+    assert t["lose"] < t["keep"] < t["gain"]
+    assert targets("f", 30, 60, 165)["bmr"] == 1320          # 600+1031.25-150-161=1320.25
+    assert targets("f", 80, 35, 150)["lose"] >= 1200          # нижняя граница
+    assert parse_number("72,5 кг", 30, 300) == 72.5 and parse_number("abc", 1, 2) is None
+    assert parse_number("500", 30, 300) is None

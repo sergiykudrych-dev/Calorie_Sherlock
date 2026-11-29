@@ -84,7 +84,21 @@ def goal_kb() -> InlineKeyboardMarkup:
     presets = [1500, 1800, 2000, 2200, 2500]
     return InlineKeyboardMarkup(inline_keyboard=[
         [ib(f"{p}", f"goal:{p}") for p in presets],
-        [ib("✍️ Ввести своё", "goal:custom", PRIMARY)],
+        [ib("🧮 Рассчитать", "goal:calc", PRIMARY)],
+    ])
+
+
+def sex_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [ib("👨 Мужской", "calc:m"), ib("👩 Женский", "calc:f")],
+    ])
+
+
+def calc_result_kb(t: dict[str, int]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [ib(f"📉 Похудение — {t['lose']} ккал", f"goal:{t['lose']}", SUCCESS)],
+        [ib(f"⚖️ Поддержание — {t['keep']} ккал", f"goal:{t['keep']}", PRIMARY)],
+        [ib(f"📈 Набор — {t['gain']} ккал", f"goal:{t['gain']}")],
     ])
 
 
