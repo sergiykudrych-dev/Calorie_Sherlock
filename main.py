@@ -341,7 +341,7 @@ async def on_goal_text(message: Message, state: FSMContext, db: Database) -> Non
 
 # ---------------------------------------------------------------- сравнение моделей (только админы)
 
-ADMIN_ONLY = "🔒 Команда только для админов: добавь свой Telegram ID в переменную ADMIN_IDS."
+ADMIN_ONLY = "Нет такой команды."
 
 
 @router.message(F.photo, F.caption.startswith("/compare"))

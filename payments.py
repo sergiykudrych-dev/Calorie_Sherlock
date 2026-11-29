@@ -24,7 +24,7 @@ from premium import (
 log = logging.getLogger("sherlock.pay")
 router = Router()
 
-ADMIN_ONLY = "🔒 Команда только для админов: добавь свой Telegram ID в переменную ADMIN_IDS."
+ADMIN_ONLY = "Нет такой команды."
 
 
 class PriceFlow(StatesGroup):
@@ -180,7 +180,7 @@ async def cmd_prices(message: Message, state: FSMContext, db: Database, cfg: Con
 @router.callback_query(F.data.startswith("price:"))
 async def cb_price(cb: CallbackQuery, state: FSMContext, db: Database, cfg: Config) -> None:
     if cb.from_user.id not in cfg.admin_ids:
-        await cb.answer("Только для админов", show_alert=True)
+        await cb.answer("Нет такой команды", show_alert=True)
         return
     plan = get_plan(await load_plans(db), cb.data.split(":", 1)[1])
     if not plan:
@@ -198,7 +198,7 @@ async def cb_price(cb: CallbackQuery, state: FSMContext, db: Database, cfg: Conf
 @router.callback_query(F.data == "price_reset")
 async def cb_price_reset(cb: CallbackQuery, db: Database, cfg: Config) -> None:
     if cb.from_user.id not in cfg.admin_ids:
-        await cb.answer("Только для админов", show_alert=True)
+        await cb.answer("Нет такой команды", show_alert=True)
         return
     await db.reset_prices()
     await cb.answer("Цены сброшены")
