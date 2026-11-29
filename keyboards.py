@@ -8,12 +8,14 @@ BTN_TODAY = "📊 Сегодня"
 BTN_GOAL = "🎯 Цель"
 BTN_HELP = "❓ Помощь"
 BTN_PREMIUM = "⭐ Премиум"
+BTN_RECIPE = "🍳 Рецепт"
+MENU_BUTTONS = frozenset({BTN_PHOTO, BTN_TODAY, BTN_GOAL, BTN_HELP, BTN_PREMIUM, BTN_RECIPE})
 
 
 def main_menu() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text=BTN_PHOTO)],
+            [KeyboardButton(text=BTN_PHOTO), KeyboardButton(text=BTN_RECIPE)],
             [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_GOAL)],
             [KeyboardButton(text=BTN_PREMIUM), KeyboardButton(text=BTN_HELP)],
         ],
@@ -57,19 +59,39 @@ def goal_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def premium_kb() -> InlineKeyboardMarkup:
-    from premium import PLANS, savings_percent
+def premium_kb(plans) -> InlineKeyboardMarkup:
+    from premium import savings_percent, savings_stars
 
     rows = []
-    for p in PLANS:
+    for p in plans:
         label = f"{p.title} — {p.stars} ⭐"
-        if p.months > 1:
-            label += f" (−{savings_percent(p)}%)"
+        if p.months > 1 and savings_stars(p, plans) > 0:
+            label += f" (−{savings_percent(p, plans)}%)"
         rows.append([InlineKeyboardButton(text=label, callback_data=f"buy:{p.id}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def prices_kb(plans) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=f"✏️ {p.title}: {p.stars} ⭐", callback_data=f"price:{p.id}")]
+        for p in plans
+    ]
+    rows.append([InlineKeyboardButton(text="↩️ Вернуть цены по умолчанию", callback_data="price_reset")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def premium_prompt_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⭐ Premium — больше разборов", callback_data="premium")]
+    ])
+
+
+def recipe_kb(recipe_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⚖️ Вес готового", callback_data=f"rc:{recipe_id}"),
+            InlineKeyboardButton(text="🍽 Порции", callback_data=f"rp:{recipe_id}"),
+        ],
+        [InlineKeyboardButton(text="✅ Съел(а) — в дневник", callback_data=f"re:{recipe_id}")],
+        [InlineKeyboardButton(text="🗑 Отмена", callback_data=f"rx:{recipe_id}")],
     ])

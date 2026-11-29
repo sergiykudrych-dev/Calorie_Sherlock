@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 import re
 from typing import Any, Awaitable, Callable
@@ -18,17 +17,20 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, CallbackQuery, InaccessibleMessage, Message
 from aiogram.utils.chat_action import ChatActionSender
 
-from ai import AIClient, compress_image, scale_to_weight
+from ai import AIClient, scale_to_weight
 from config import Config, load_config, today_str
+from common import can_escalate, check_limit, download_compressed, explain_error
 from db import Database
 from payments import router as payments_router
+from recipe import looks_like_recipe
+from recipes import router as recipes_router, run_recipe
 from formatting import (
-    HELP, WELCOME, esc, format_bench_stats, format_compare, format_result,
+    HELP, WELCOME, format_bench_stats, format_compare, format_result,
     format_today, format_week, last_days,
 )
 from keyboards import (
     BTN_GOAL, BTN_HELP, BTN_PHOTO, BTN_TODAY,
-    confirm_clear_kb, goal_kb, main_menu, premium_prompt_kb, result_kb, today_kb,
+    confirm_clear_kb, goal_kb, main_menu, result_kb, today_kb,
 )
 
 log = logging.getLogger("sherlock")
@@ -82,56 +84,19 @@ async def safe_edit(message: Message, text: str, reply_markup=None) -> None:
             raise
 
 
-async def download_compressed(bot: Bot, file_id: str, max_side: int) -> bytes:
-    tg_file = await bot.get_file(file_id)
-    buf = io.BytesIO()
-    await bot.download_file(tg_file.file_path, destination=buf)
-    return await asyncio.to_thread(compress_image, buf.getvalue(), max_side)
-
-
-async def check_limit(message: Message, cfg: Config, db: Database, user_id: int) -> bool:
-    if user_id in cfg.admin_ids:
-        return True
-    premium = await db.get_premium_until(user_id)
-    limit = cfg.premium_daily_limit if premium else cfg.daily_limit
-    used = await db.get_usage(user_id, today_str(cfg.timezone))
-    if used >= limit:
-        if premium:
-            await message.answer(f"⛔ На сегодня лимит исчерпан ({limit} разборов). Завтра продолжим!")
-        else:
-            await message.answer(
-                f"⛔ Бесплатный лимит на сегодня исчерпан ({limit} разборов).\n"
-                f"⭐ С Premium — {cfg.premium_daily_limit} в день.",
-                reply_markup=premium_prompt_kb(),
-            )
-        return False
-    return True
-
-
 async def analyze_and_reply(
     message: Message, *, cfg: Config, db: Database, ai: AIClient,
     user_id: int, file_id: str | None, image: bytes | None, text: str | None,
 ) -> None:
     status = await message.answer("🔎 Расследую вашу тарелку…")
+    allow = await can_escalate(cfg, db, user_id)
     try:
         async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
-            result = await ai.analyze(image=image, text=text)
+            result = await ai.analyze(image=image, text=text, allow_escalation=allow)
     except Exception as e:
         log.exception("Ошибка анализа")
-        hints = {
-            "AuthenticationError": "неверный ключ ANTHROPIC_API_KEY",
-            "PermissionDeniedError": "у ключа нет доступа к модели",
-            "NotFoundError": "модель не найдена — проверь AI_MODEL",
-            "RateLimitError": "слишком много запросов, подожди минуту",
-            "BadRequestError": "запрос отклонён (часто — нет баланса на аккаунте Anthropic)",
-            "ValueError": "модель вернула ответ в неожиданном формате",
-            "JSONDecodeError": "модель вернула ответ в неожиданном формате",
-        }
-        name = type(e).__name__
-        reason = hints.get(name, "см. логи")
         await status.edit_text(
-            "😵 Не получилось разобрать блюдо. Попробуй ещё раз чуть позже.\n"
-            f"<i>Код: {esc(name)} — {reason}</i>"
+            "😵 Не получилось разобрать блюдо. Попробуй ещё раз чуть позже.\n" + explain_error(e)
         )
         return
 
@@ -461,6 +426,10 @@ async def on_text(message: Message, db: Database, cfg: Config, ai: AIClient) -> 
     await db.ensure_user(uid)
     if not await check_limit(message, cfg, db, uid):
         return
+    if looks_like_recipe(text):  # три и больше продуктов с граммами — это рецепт, а не одно блюдо
+        await run_recipe(message, cfg=cfg, db=db, ai=ai, user_id=uid,
+                         file_id=None, image=None, text=text[:3000])
+        return
     await analyze_and_reply(
         message, cfg=cfg, db=db, ai=ai, user_id=uid,
         file_id=None, image=None, text=text[:500],
@@ -483,18 +452,20 @@ async def main() -> None:
 
     bot = Bot(token=cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage(), cfg=cfg, db=db, ai=ai)
-    for r in (payments_router, router):
+    for r in (payments_router, recipes_router, router):
         r.message.outer_middleware(AccessMiddleware(cfg.allowed_ids))
         r.callback_query.outer_middleware(AccessMiddleware(cfg.allowed_ids))
         r.callback_query.outer_middleware(StaleCallbackMiddleware())
-    # payments_router первым: кнопка «⭐ Премиум» не должна попадать в общий обработчик текста
+    # payments_router и recipes_router раньше основного: их кнопки и состояния не должны попадать в общие обработчики
     dp.include_router(payments_router)
+    dp.include_router(recipes_router)
     dp.include_router(router)
 
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
         BotCommand(command="today", description="Итог за сегодня"),
         BotCommand(command="week", description="Последние 7 дней"),
+        BotCommand(command="recipe", description="Посчитать рецепт"),
         BotCommand(command="goal", description="Дневная цель по калориям"),
         BotCommand(command="premium", description="Premium за Telegram Stars"),
         BotCommand(command="help", description="Как пользоваться"),

@@ -1,20 +1,25 @@
-"""Premium за Telegram Stars: меню тарифов, оплата, поддержка, админ-команды."""
+"""Premium за Telegram Stars: меню тарифов, оплата, поддержка и админ-команды (цены, выдача, возврат)."""
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 
 from config import Config
 from db import Database
 from formatting import esc
-from keyboards import BTN_PREMIUM, premium_kb
-from premium import PLANS, get_plan, per_month, savings_percent, savings_stars
+from keyboards import BTN_PREMIUM, MENU_BUTTONS, premium_kb, prices_kb
+from premium import (
+    DEFAULT_PLANS, MAX_STARS, MIN_STARS, default_plan, get_plan, make_payload, parse_payload,
+    per_month, savings_percent, savings_stars, with_prices,
+)
 
 log = logging.getLogger("sherlock.pay")
 router = Router()
@@ -22,19 +27,31 @@ router = Router()
 ADMIN_ONLY = "🔒 Команда только для админов: добавь свой Telegram ID в переменную ADMIN_IDS."
 
 
+class PriceFlow(StatesGroup):
+    value = State()
+
+
+async def load_plans(db: Database):
+    """Актуальные тарифы: цены по умолчанию + изменения, сделанные админом."""
+    return with_prices(await db.get_prices())
+
+
 def fmt_date(dt: datetime, tz: str) -> str:
     return dt.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y")
 
 
-def premium_text(cfg: Config, until: datetime | None) -> str:
+def premium_text(cfg: Config, until: datetime | None, plans) -> str:
     lines = ["⭐ <b>Calorie Sherlock Premium</b>", ""]
     if until:
         lines += [f"✅ Premium активен до <b>{fmt_date(until, cfg.timezone)}</b>", ""]
-    lines += [f"Вместо {cfg.daily_limit} разборов в день — <b>{cfg.premium_daily_limit}</b>.", ""]
-    for p in PLANS:
+    lines.append(f"Вместо {cfg.daily_limit} разборов в день — <b>{cfg.premium_daily_limit}</b>.")
+    if cfg.escalation_mode == "premium" and cfg.escalation_model:
+        lines.append("Для сложных блюд бот подключает более сильную модель — результат точнее.")
+    lines.append("")
+    for p in plans:
         line = f"• <b>{p.title}</b> — {p.stars} ⭐"
-        if p.months > 1:
-            line += f"\n   выгода {savings_stars(p)} ⭐ (−{savings_percent(p)}%) · {per_month(p)} ⭐ в месяц"
+        if p.months > 1 and savings_stars(p, plans) > 0:
+            line += f"\n   выгода {savings_stars(p, plans)} ⭐ (−{savings_percent(p, plans)}%) · {per_month(p)} ⭐ в месяц"
         lines.append(line)
     lines += [
         "",
@@ -44,8 +61,9 @@ def premium_text(cfg: Config, until: datetime | None) -> str:
 
 
 async def send_premium_menu(message: Message, db: Database, cfg: Config, user_id: int) -> None:
+    plans = await load_plans(db)
     until = await db.get_premium_until(user_id)
-    await message.answer(premium_text(cfg, until), reply_markup=premium_kb())
+    await message.answer(premium_text(cfg, until, plans), reply_markup=premium_kb(plans))
 
 
 @router.message(Command("premium"))
@@ -62,15 +80,15 @@ async def cb_premium(cb: CallbackQuery, db: Database, cfg: Config) -> None:
 
 
 @router.callback_query(F.data.startswith("buy:"))
-async def cb_buy(cb: CallbackQuery, cfg: Config) -> None:
-    plan = get_plan(cb.data.split(":", 1)[1])
+async def cb_buy(cb: CallbackQuery, db: Database, cfg: Config) -> None:
+    plan = get_plan(await load_plans(db), cb.data.split(":", 1)[1])
     if not plan:
         await cb.answer("Тариф не найден", show_alert=True)
         return
     await cb.message.answer_invoice(
         title=f"Premium — {plan.title}",
         description=f"{cfg.premium_daily_limit} разборов еды в день на срок: {plan.title}.",
-        payload=f"premium:{plan.id}:{cb.from_user.id}",
+        payload=make_payload(plan, cb.from_user.id),
         currency="XTR",  # Telegram Stars; provider_token для звёзд не нужен
         prices=[LabeledPrice(label=plan.title, amount=plan.stars)],
     )
@@ -78,16 +96,17 @@ async def cb_buy(cb: CallbackQuery, cfg: Config) -> None:
 
 
 @router.pre_checkout_query()
-async def on_pre_checkout(query: PreCheckoutQuery) -> None:
-    """Telegram ждёт ответ не дольше 10 секунд, поэтому проверяем только то, что есть в самом запросе."""
-    parts = (query.invoice_payload or "").split(":")
-    plan = get_plan(parts[1]) if len(parts) == 3 and parts[0] == "premium" else None
-    ok = bool(
-        plan
-        and query.currency == "XTR"
-        and query.total_amount == plan.stars
-        and parts[2] == str(query.from_user.id)
-    )
+async def on_pre_checkout(query: PreCheckoutQuery, db: Database) -> None:
+    """Telegram ждёт ответ не дольше 10 секунд. Цену берём из payload счёта: если админ изменил
+    тариф после выставления счёта, человек всё равно платит ту сумму, которую видел."""
+    parsed = parse_payload(query.invoice_payload)
+    ok = False
+    if parsed and query.currency == "XTR" and parsed[1] == str(query.from_user.id):
+        plan, _, stars = parsed
+        if stars is None:  # счёт старого формата — сверяем с текущей ценой
+            current = get_plan(await load_plans(db), plan.id)
+            stars = current.stars if current else None
+        ok = stars is not None and query.total_amount == stars
     if ok:
         await query.answer(ok=True)
     else:
@@ -99,13 +118,13 @@ async def on_pre_checkout(query: PreCheckoutQuery) -> None:
 async def on_paid(message: Message, db: Database, cfg: Config) -> None:
     pay = message.successful_payment
     uid = message.from_user.id
-    parts = (pay.invoice_payload or "").split(":")
-    plan = get_plan(parts[1]) if len(parts) == 3 and parts[0] == "premium" else None
-    if not plan or pay.currency != "XTR":
+    parsed = parse_payload(pay.invoice_payload)
+    if not parsed or pay.currency != "XTR":
         log.error("Нераспознанный платёж: user=%s payload=%r charge=%s", uid, pay.invoice_payload,
                   pay.telegram_payment_charge_id)
         await message.answer("Платёж получен, но тариф не распознан. Напиши в поддержку: /paysupport")
         return
+    plan = parsed[0]  # срок берём из тарифа по умолчанию — меняется только цена
     until = await db.add_payment(uid, plan.id, plan.days, pay.total_amount, pay.telegram_payment_charge_id)
     if until is None:
         return  # этот платёж уже учтён
@@ -126,7 +145,100 @@ async def cmd_paysupport(message: Message, cfg: Config) -> None:
     )
 
 
-# ---- админам ----
+# ---------------------------------------------------------------- админам: цены
+
+def prices_text(plans) -> str:
+    lines = ["💰 <b>Цены Premium</b> (в звёздах ⭐)", ""]
+    for p in plans:
+        default = default_plan(p.id)
+        mark = "" if default and default.stars == p.stars else f" <i>(по умолчанию {default.stars})</i>"
+        line = f"• {p.title} — <b>{p.stars}</b>{mark}"
+        if p.months > 1:
+            s = savings_stars(p, plans)
+            line += f"\n   выгода: {s} ⭐ ({savings_percent(p, plans)}%)" if s > 0 else "\n   ⚠️ выгоды нет: дороже или равно помесячной оплате"
+        lines.append(line)
+    lines += ["", "Нажми на тариф, чтобы изменить цену. Новая цена сразу появится в меню /premium.",
+              f"Допустимо от {MIN_STARS} до {MAX_STARS} ⭐. Уже выставленные счета оплачиваются по старой цене."]
+    return "\n".join(lines)
+
+
+async def send_prices(message: Message, db: Database) -> None:
+    plans = await load_plans(db)
+    await message.answer(prices_text(plans), reply_markup=prices_kb(plans))
+
+
+@router.message(Command("prices"))
+async def cmd_prices(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    await send_prices(message, db)
+
+
+@router.callback_query(F.data.startswith("price:"))
+async def cb_price(cb: CallbackQuery, state: FSMContext, db: Database, cfg: Config) -> None:
+    if cb.from_user.id not in cfg.admin_ids:
+        await cb.answer("Только для админов", show_alert=True)
+        return
+    plan = get_plan(await load_plans(db), cb.data.split(":", 1)[1])
+    if not plan:
+        await cb.answer("Тариф не найден", show_alert=True)
+        return
+    await state.set_state(PriceFlow.value)
+    await state.update_data(plan_id=plan.id)
+    await cb.message.answer(
+        f"Новая цена для «{plan.title}» в звёздах. Сейчас {plan.stars} ⭐.\n"
+        f"Напиши число от {MIN_STARS} до {MAX_STARS} (/cancel — отмена)."
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "price_reset")
+async def cb_price_reset(cb: CallbackQuery, db: Database, cfg: Config) -> None:
+    if cb.from_user.id not in cfg.admin_ids:
+        await cb.answer("Только для админов", show_alert=True)
+        return
+    await db.reset_prices()
+    await cb.answer("Цены сброшены")
+    await send_prices(cb.message, db)
+
+
+@router.message(PriceFlow.value, F.text, ~F.text.startswith("/"), ~F.text.in_(MENU_BUTTONS))
+async def on_price_value(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
+    if message.from_user.id not in cfg.admin_ids:
+        await state.clear()
+        await message.answer(ADMIN_ONLY)
+        return
+    m = re.search(r"\d+", message.text)
+    stars = int(m.group()) if m else 0
+    if not MIN_STARS <= stars <= MAX_STARS:
+        await message.answer(f"Нужно число от {MIN_STARS} до {MAX_STARS}. /cancel — отмена.")
+        return
+    plan_id = (await state.get_data())["plan_id"]
+    await state.clear()
+    await db.set_price(plan_id, stars)
+    await message.answer("✅ Цена обновлена.")
+    await send_prices(message, db)
+
+
+@router.message(Command("setprice"))
+async def cmd_setprice(message: Message, command: CommandObject, db: Database, cfg: Config) -> None:
+    """/setprice <тариф> <звёзд>, тариф: m1 (1 месяц), m3 (3 месяца), y1 (год)."""
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    args = (command.args or "").split()
+    ids = ", ".join(p.id for p in DEFAULT_PLANS)
+    if len(args) != 2 or not default_plan(args[0]) or not args[1].isdigit() \
+            or not MIN_STARS <= int(args[1]) <= MAX_STARS:
+        await message.answer(f"Формат: /setprice <тариф> <звёзд {MIN_STARS}–{MAX_STARS}>\nТарифы: {ids}")
+        return
+    await db.set_price(args[0], int(args[1]))
+    await send_prices(message, db)
+
+
+# ---------------------------------------------------------------- админам: выдача и возврат
 
 @router.message(Command("grant"))
 async def cmd_grant(message: Message, command: CommandObject, db: Database, cfg: Config) -> None:

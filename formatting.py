@@ -4,6 +4,8 @@ from __future__ import annotations
 import html
 from datetime import date, timedelta
 
+from recipe import per_100g, per_100g_raw, per_portion, weight_change_percent
+
 WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
 
@@ -104,13 +106,14 @@ HELP = (
     "❓ <b>Как пользоваться</b>\n\n"
     "📸 Отправь фото еды (можно с подписью: «без соуса», «большая порция»)\n"
     "⌨️ Или опиши блюдо текстом\n"
+    "🍳 «Рецепт» — продукты с граммами (текстом или фото): посчитаю всё блюдо, калории на 100 г готового и ужарку\n"
     "⚖️ «Указать вес» — пересчитаю под реальную порцию\n"
     "✏️ «Исправить» — подскажи, что это на самом деле\n"
     "✅ «Добавить в дневник» — запишу в сегодняшний итог\n\n"
     "<b>Команды</b>\n"
     "/today — итог за сегодня\n"
     "/week — последние 7 дней\n"
-    "/goal — дневная цель по калориям\n/premium — больше разборов в день за ⭐\n/paysupport — вопросы по оплате\n"
+    "/goal — дневная цель по калориям\n/recipe — посчитать рецепт (итого и на 100 г)\n/premium — больше разборов в день за ⭐\n/paysupport — вопросы по оплате\n"
     "/cancel — отменить текущее действие\n\n"
     "<i>Оценка по фото примерная (обычно ±20–30%) и не заменяет совет врача.</i>"
 )
@@ -152,4 +155,47 @@ def format_bench_stats(rows) -> str:
         )
         lines.append("")
     lines.append("<i>Меньше ошибка — точнее. Смещение «−» = занижает калории. Нужно хотя бы 10–15 фото.</i>")
+    return "\n".join(lines)
+
+
+def format_recipe(r: dict) -> str:
+    t = r["total"]
+    p100 = per_100g(r)
+    raw100 = per_100g_raw(r)
+    change = weight_change_percent(r)
+    if abs(change) < 3:
+        note = ""
+    elif change < 0:
+        note = f" (ужарка −{-change:.0f}%)"
+    else:
+        note = f" (привес +{change:.0f}%)"
+    src = "твой вес" if r["cooked_source"] == "user" else "оценка"
+    lines = [
+        f"🍳 <b>{esc(r['dish'])}</b>",
+        f"Сырых продуктов: {r['raw_grams']:.0f} г → готового: <b>{r['cooked_grams']:.0f} г</b>{note} · {src}",
+        "",
+        f"🔥 Всего: <b>{t['kcal']:.0f} ккал</b>",
+        f"🥩 Б {t['protein']:.0f} · 🧈 Ж {t['fat']:.0f} · 🍞 У {t['carbs']:.0f}",
+        "",
+        "📏 <b>На 100 г готового:</b>",
+        f"🔥 <b>{p100['kcal']:.0f} ккал</b> · Б {p100['protein']:.1f} · Ж {p100['fat']:.1f} · У {p100['carbs']:.1f}",
+        f"<i>На 100 г сырых: {raw100['kcal']:.0f} ккал</i>",
+    ]
+    port = per_portion(r)
+    if port:
+        lines += [
+            "",
+            f"🍽 <b>Порция (1 из {r['servings']}, ~{port['grams']:.0f} г):</b>",
+            f"🔥 {port['kcal']:.0f} ккал · Б {port['protein']:.0f} · Ж {port['fat']:.0f} · У {port['carbs']:.0f}",
+        ]
+    lines += ["", "<b>Состав:</b>"]
+    for i in r["ingredients"]:
+        mark = "≈" if i["assumed"] else ""
+        lines.append(f"• {esc(i['name'])} — {mark}{i['grams']:.0f} г · {i['kcal']:.0f} ккал")
+    if r["cooked_source"] != "user":
+        lines += ["", "⚠️ Вес готового — оценка. Взвесь блюдо и нажми «⚖️ Вес готового»: так точнее."]
+    if any(i["assumed"] for i in r["ingredients"]):
+        lines.append("≈ — вес не был указан, оценён примерно.")
+    if r.get("comment"):
+        lines.append(f"💬 <i>{esc(r['comment'])}</i>")
     return "\n".join(lines)

@@ -27,6 +27,7 @@ class Config:
     model: str
     escalation_model: str
     compare_models: tuple[str, ...]
+    escalation_mode: str
     confidence_threshold: float
     daily_limit: int
     premium_daily_limit: int
@@ -53,6 +54,9 @@ def load_config() -> Config:
     compare = tuple(dict.fromkeys(
         m.strip() for m in os.getenv("COMPARE_MODELS", default_compare).split(",") if m.strip()
     ))
+    mode = os.getenv("ESCALATION_MODE", "premium").strip().lower()
+    if mode not in ("premium", "all", "off"):
+        mode = "premium"
     admins = _parse_ids(os.getenv("ADMIN_IDS", ""))
     allowed = _parse_ids(os.getenv("ALLOWED_IDS", ""))
     return Config(
@@ -63,6 +67,7 @@ def load_config() -> Config:
         # Пустое значение отключает эскалацию.
         escalation_model=escalation,
         compare_models=compare,
+        escalation_mode=mode,
         confidence_threshold=float(os.getenv("CONFIDENCE_THRESHOLD", "0.55")),
         daily_limit=int(os.getenv("DAILY_LIMIT", "5")),
         premium_daily_limit=int(os.getenv("PREMIUM_DAILY_LIMIT", "50")),

@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS benchmarks (
     cost      DOUBLE PRECISION NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS usage (
     user_id BIGINT NOT NULL,
     day     DATE NOT NULL,
@@ -180,6 +184,16 @@ class Database:
                 )
         return True
 
+    async def add_entry(
+        self, user_id: int, day: str, dish: str, grams: float,
+        kcal: float, protein: float, fat: float, carbs: float,
+    ) -> None:
+        await self.pool.execute(
+            "INSERT INTO entries (user_id, day, dish, grams, kcal, protein, fat, carbs) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            user_id, _d(day), dish, grams, kcal, protein, fat, carbs,
+        )
+
     async def day_entries(self, user_id: int, day: str) -> list[asyncpg.Record]:
         return list(await self.pool.fetch(
             "SELECT * FROM entries WHERE user_id = $1 AND day = $2 ORDER BY id", user_id, _d(day)
@@ -288,3 +302,18 @@ class Database:
                     row["user_id"], row["days"],
                 )
                 return True
+
+    # --- настройки (цены Premium, правятся админом в боте) ---
+    async def get_prices(self) -> dict[str, int]:
+        rows = await self.pool.fetch("SELECT key, value FROM settings WHERE key LIKE 'price:%'")
+        return {r["key"].split(":", 1)[1]: int(r["value"]) for r in rows}
+
+    async def set_price(self, plan_id: str, stars: int) -> None:
+        await self.pool.execute(
+            "INSERT INTO settings (key, value) VALUES ($1, $2) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            f"price:{plan_id}", str(stars),
+        )
+
+    async def reset_prices(self) -> None:
+        await self.pool.execute("DELETE FROM settings WHERE key LIKE 'price:%'")

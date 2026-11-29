@@ -14,6 +14,7 @@ from anthropic import AsyncAnthropic, BadRequestError
 from PIL import Image, ImageOps
 
 from config import Config
+from recipe import RECIPE_SYSTEM_PROMPT, parse_recipe
 
 log = logging.getLogger("sherlock.ai")
 
@@ -132,7 +133,9 @@ class AIClient:
         self.client = AsyncAnthropic(api_key=cfg.anthropic_api_key, timeout=60.0, max_retries=2)
         self._sem = asyncio.Semaphore(5)  # не больше 5 запросов к модели одновременно
 
-    async def _ask(self, model: str, image: bytes | None, text: str | None) -> dict:
+    async def _ask(
+        self, model: str, image: bytes | None, text: str | None, kind: str = "food"
+    ) -> dict:
         content: list[dict] = []
         if image:
             content.append({
@@ -143,7 +146,14 @@ class AIClient:
                     "data": base64.b64encode(image).decode(),
                 },
             })
-        if image and text:
+        if kind == "recipe":
+            if image and text:
+                prompt = f"Это рецепт (на фото). Посчитай калорийность блюда. Дополнение пользователя:\n<user_text>{text}</user_text>"
+            elif image:
+                prompt = "Это рецепт или список продуктов на фото. Посчитай калорийность блюда."
+            else:
+                prompt = f"Рецепт:\n<user_text>{text}</user_text>"
+        elif image and text:
             prompt = f"Определи еду на фото и посчитай калории. Подпись/уточнение пользователя:\n<user_text>{text}</user_text>"
         elif image:
             prompt = "Определи еду на фото и посчитай калории."
@@ -160,7 +170,7 @@ class AIClient:
         kwargs = dict(
             model=model,
             max_tokens=4096,
-            system=SYSTEM_PROMPT,
+            system=RECIPE_SYSTEM_PROMPT if kind == "recipe" else SYSTEM_PROMPT,
             messages=[{"role": "user", "content": content}],
         )
         started = time.perf_counter()
@@ -175,7 +185,7 @@ class AIClient:
         if not raw.strip():
             log.error("Пустой текст в ответе: stop_reason=%s, блоки=%s",
                       resp.stop_reason, [b.type for b in resp.content])
-        result = parse_result(raw)
+        result = parse_recipe(raw) if kind == "recipe" else parse_result(raw)
         usage = getattr(resp, "usage", None)
         in_tok = int(getattr(usage, "input_tokens", 0) or 0)
         out_tok = int(getattr(usage, "output_tokens", 0) or 0)
@@ -195,23 +205,37 @@ class AIClient:
 
         return list(await asyncio.gather(*(one(m) for m in models)))
 
-    async def analyze(self, *, image: bytes | None = None, text: str | None = None) -> dict:
+    async def _run(
+        self, kind: str, image: bytes | None, text: str | None, allow_escalation: bool
+    ) -> dict:
         if not image and not text:
             raise ValueError("Нужно фото или текст")
-        result = await self._ask(self.cfg.model, image, text)
+        ok_key = "is_recipe" if kind == "recipe" else "is_food"
+        result = await self._ask(self.cfg.model, image, text, kind)
 
         esc = self.cfg.escalation_model
         if (
-            result["is_food"]
+            allow_escalation
+            and result[ok_key]
             and esc
             and esc != self.cfg.model
             and result["confidence"] < self.cfg.confidence_threshold
         ):
             log.info("Низкая уверенность %.2f, повторяю на %s", result["confidence"], esc)
             try:
-                better = await self._ask(esc, image, text)
-                if better["is_food"]:
+                better = await self._ask(esc, image, text, kind)
+                if better[ok_key]:
                     return better
             except Exception:  # эскалация — бонус, основной ответ уже есть
                 log.exception("Эскалация не удалась")
         return result
+
+    async def analyze(
+        self, *, image: bytes | None = None, text: str | None = None, allow_escalation: bool = True
+    ) -> dict:
+        return await self._run("food", image, text, allow_escalation)
+
+    async def analyze_recipe(
+        self, *, image: bytes | None = None, text: str | None = None, allow_escalation: bool = True
+    ) -> dict:
+        return await self._run("recipe", image, text, allow_escalation)

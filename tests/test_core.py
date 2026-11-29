@@ -16,7 +16,7 @@ from formatting import format_result, format_today, progress_bar
 
 def make_cfg(**over):
     base = dict(bot_token="t", anthropic_api_key="k", model="claude-haiku-5-5", escalation_model="",
-                compare_models=("claude-haiku-5-5",), confidence_threshold=0.55, daily_limit=5,
+                compare_models=("claude-haiku-5-5",), escalation_mode="premium", confidence_threshold=0.55, daily_limit=5,
                 premium_daily_limit=50, admin_ids=frozenset(), allowed_ids=frozenset(),
                 database_url="postgresql://x", timezone="UTC", image_max_side=1024, support_contact="")
     return Config(**{**base, **over})
@@ -187,13 +187,30 @@ def test_bench_stats():
     asyncio.run(run())
 
 
-def test_plans_savings():
-    from premium import PLANS, per_month, savings_percent, savings_stars
-    m1, m3, y1 = PLANS
+def test_plans_savings_and_custom_prices():
+    from premium import DEFAULT_PLANS, per_month, savings_percent, savings_stars, with_prices
+    m1, m3, y1 = DEFAULT_PLANS
     assert (m1.stars, m3.stars, y1.stars) == (100, 250, 500)
-    assert (savings_stars(m1), savings_stars(m3), savings_stars(y1)) == (0, 50, 700)
-    assert (savings_percent(m3), savings_percent(y1)) == (17, 58)
+    assert (savings_stars(m1, DEFAULT_PLANS), savings_stars(m3, DEFAULT_PLANS), savings_stars(y1, DEFAULT_PLANS)) == (0, 50, 700)
+    assert (savings_percent(m3, DEFAULT_PLANS), savings_percent(y1, DEFAULT_PLANS)) == (17, 58)
     assert (per_month(m1), per_month(m3), per_month(y1)) == (100, 83, 42)
+
+    custom = with_prices({"m1": 150, "y1": 900})            # m3 остаётся по умолчанию
+    assert [p.stars for p in custom] == [150, 250, 900]
+    assert savings_stars(custom[1], custom) == 200 and savings_percent(custom[1], custom) == 44
+    assert savings_stars(custom[2], custom) == 900          # год: 12 * 150 - 900
+    cheap = with_prices({"m1": 50})                         # месяц дешевле — у трёх месяцев выгоды нет
+    assert savings_stars(cheap[1], cheap) < 0
+
+
+def test_payload_roundtrip_and_validation():
+    from premium import DEFAULT_PLANS, make_payload, parse_payload
+    plan = DEFAULT_PLANS[1]
+    assert parse_payload(make_payload(plan, 42)) == (plan, "42", 250)
+    assert parse_payload("premium:m3:42") == (plan, "42", None)          # счета старого формата
+    for bad in (None, "", "other:m3:42", "premium:zz:42", "premium:m3:42:abc", "premium:m3:42:0",
+                "premium:m3:42:99999", "premium:m3:42:5:6"):
+        assert parse_payload(bad) is None
 
 
 @pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
@@ -224,6 +241,132 @@ def test_premium_db():
         async with db.pool.acquire() as c:
             await c.execute("UPDATE users SET premium_until = now() - interval '1 day'")
         assert await db.get_premium_until(uid) is None  # истёк
+        await db.close()
+
+    asyncio.run(run())
+
+
+# ---------------- рецепты ----------------
+
+RECIPE_JSON = """{"is_recipe": true, "dish": "Плов", "method": "тушение", "ingredients": [
+ {"name": "Курица", "grams": 500, "kcal": 800, "protein": 100, "fat": 40, "carbs": 0, "assumed": false},
+ {"name": "Рис сухой", "grams": 300, "kcal": 1050, "protein": 21, "fat": 3, "carbs": 231, "assumed": false},
+ {"name": "Вода", "grams": 600, "kcal": 0, "protein": 0, "fat": 0, "carbs": 0, "assumed": true}],
+ "cooked_grams": 1500, "cooked_given": false, "servings": 4, "confidence": 0.8, "comment": "ок"}"""
+
+
+def test_recipe_totals_and_per_100g():
+    from recipe import eaten, parse_recipe, per_100g, per_100g_raw, per_portion, set_cooked_weight, weight_change_percent
+    r = parse_recipe(RECIPE_JSON)
+    assert r["is_recipe"] and r["raw_grams"] == 1400 and r["cooked_grams"] == 1500
+    assert r["total"]["kcal"] == 1850 and r["cooked_source"] == "estimate"
+    assert round(per_100g(r)["kcal"], 2) == 123.33          # 1850 / 1500 * 100
+    assert round(per_100g_raw(r)["kcal"], 2) == 132.14      # 1850 / 1400 * 100
+    assert round(weight_change_percent(r), 1) == 7.1        # привес: рис впитал воду
+    assert round(eaten(r, 250)["kcal"], 1) == 308.3
+    p = per_portion(r)
+    assert p["kcal"] == 462.5 and p["grams"] == 375
+
+    w = set_cooked_weight(r, 1850)                          # пользователь взвесил готовое
+    assert w["cooked_source"] == "user" and round(per_100g(w)["kcal"]) == 100
+    assert r["cooked_grams"] == 1500                        # исходный рецепт не изменился
+
+
+def test_recipe_frying_loss_is_reported():
+    from formatting import format_recipe
+    from recipe import parse_recipe
+    fried = parse_recipe(RECIPE_JSON.replace('"cooked_grams": 1500', '"cooked_grams": 1000'))
+    assert "ужарка −29%" in format_recipe(fried)
+    assert "привес +7%" in format_recipe(parse_recipe(RECIPE_JSON))
+    assert "На 100 г готового" in format_recipe(fried) and "Порция" in format_recipe(fried)
+
+
+def test_recipe_edge_cases():
+    from recipe import parse_recipe
+    assert not parse_recipe('{"is_recipe": false, "ingredients": []}')["is_recipe"]
+    r = parse_recipe('{"is_recipe": true, "ingredients": [{"name": "a", "grams": 200, "kcal": 100}]}')
+    assert r["cooked_grams"] == 200 and r["servings"] is None   # нет оценки веса — вес не меняется
+    with pytest.raises(ValueError):
+        parse_recipe("нет json")
+
+
+def test_looks_like_recipe():
+    from recipe import looks_like_recipe
+    assert looks_like_recipe("курица 500 г, рис 300 г, масло 40 г")
+    assert looks_like_recipe("мука 200г\nсахар 50 гр\nмолоко 250 мл\n2 шт яйца")
+    assert not looks_like_recipe("борщ 300 г")
+    assert not looks_like_recipe("2 яйца и тост с маслом")
+    assert not looks_like_recipe("я съел 200 грамм риса")
+
+
+def test_recipe_prompt_and_escalation_flags():
+    from types import SimpleNamespace as NS
+    from ai import AIClient
+
+    cfg = make_cfg(escalation_model="claude-sonnet-5-5")
+    calls = []
+
+    async def fake_create(**kw):
+        calls.append(kw)
+        low = RECIPE_JSON.replace('"confidence": 0.8', '"confidence": 0.2')
+        return NS(stop_reason="end_turn", content=[NS(type="text", text=low)], usage=NS(input_tokens=10, output_tokens=10))
+
+    ai = AIClient(cfg)
+    ai.client = NS(messages=NS(create=fake_create))
+    r = asyncio.run(ai.analyze_recipe(text="курица 500 г, рис 300 г", allow_escalation=False))
+    assert r["is_recipe"] and len(calls) == 1 and "рецепту" in calls[0]["system"]
+    asyncio.run(ai.analyze_recipe(text="курица 500 г, рис 300 г", allow_escalation=True))
+    assert [c["model"] for c in calls] == ["claude-haiku-5-5"] * 2 + ["claude-sonnet-5-5"]
+
+
+def test_can_escalate_modes():
+    from common import can_escalate
+
+    class FakeDb:
+        def __init__(self, premium): self.premium = premium
+        async def get_premium_until(self, uid): return "2030-01-01" if self.premium else None
+
+    esc = "claude-sonnet-5-5"
+    run = lambda cfg, premium, uid=5: asyncio.run(can_escalate(cfg, FakeDb(premium), uid))
+    assert run(make_cfg(escalation_model=esc, escalation_mode="premium"), True)
+    assert not run(make_cfg(escalation_model=esc, escalation_mode="premium"), False)
+    assert run(make_cfg(escalation_model=esc, escalation_mode="premium", admin_ids=frozenset({5})), False)
+    assert run(make_cfg(escalation_model=esc, escalation_mode="all"), False)
+    assert not run(make_cfg(escalation_model=esc, escalation_mode="off"), True)
+    assert not run(make_cfg(escalation_model="", escalation_mode="all"), True)
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
+def test_db_add_entry():
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        async with db.pool.acquire() as c:
+            await c.execute("TRUNCATE entries")
+        await db.add_entry(7, "2026-02-02", "Плов (250 г)", 250, 308.3, 25, 10, 40)
+        rows = await db.day_entries(7, "2026-02-02")
+        assert len(rows) == 1 and rows[0]["dish"] == "Плов (250 г)" and round(rows[0]["kcal"], 1) == 308.3
+        await db.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="нужен TEST_DATABASE_URL")
+def test_price_settings():
+    from premium import with_prices
+
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        await db.reset_prices()
+        assert await db.get_prices() == {}
+        await db.set_price("m1", 120)
+        await db.set_price("m1", 130)            # перезапись
+        await db.set_price("y1", 600)
+        assert await db.get_prices() == {"m1": 130, "y1": 600}
+        assert [p.stars for p in with_prices(await db.get_prices())] == [130, 250, 600]
+        await db.reset_prices()
+        assert await db.get_prices() == {}
         await db.close()
 
     asyncio.run(run())
