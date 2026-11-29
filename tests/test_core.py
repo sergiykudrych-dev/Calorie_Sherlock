@@ -464,3 +464,18 @@ def test_revoke_premium():
         await db.close()
 
     asyncio.run(run())
+
+
+def test_list_users():
+    async def run():
+        db = Database(TEST_DSN)
+        await db.connect()
+        await db.pool.execute("DELETE FROM users WHERE user_id = 990001")
+        await db.remember_username(990001, "UsersTestAnna")
+        rows = await db.list_users("@userstestanna")
+        assert [r["user_id"] for r in rows] == [990001]
+        assert (await db.list_users("990001"))[0]["username"] == "userstestanna"
+        assert await db.list_users("nonexistent_zzz") == []
+        await db.pool.execute("DELETE FROM users WHERE user_id = 990001")
+        await db.close()
+    asyncio.run(run())

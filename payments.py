@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot, F, Router
@@ -270,6 +270,7 @@ ADMIN_PANEL = (
     "/premiumtext — тексты меню Premium\n"
     "/grant &lt;id или @ник&gt; &lt;дней&gt; — выдать Premium бесплатно\n"
     "/revoke &lt;id или @ник&gt; [дней] — забрать Premium (весь или часть дней)\n"
+    "/users [ник или ID] — найти человека и его ID\n"
     "/gift &lt;дней&gt; [мест] — ссылка-подарок на Premium (по умолчанию 1 место)\n"
     "/gifts — список ссылок и сколько раз использованы\n"
     "/delgift &lt;код&gt; — отключить ссылку\n"
@@ -432,6 +433,27 @@ async def resolve_user(db: Database, who: str) -> int | None:
     if who.lstrip("-").isdigit():
         return int(who)
     return await db.find_user_by_username(who)
+
+
+@router.message(Command("users"))
+async def cmd_users(message: Message, command: CommandObject, db: Database, cfg: Config) -> None:
+    """/users [ник или ID] — последние пользователи с ID, чтобы выдать/забрать Premium."""
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    rows = await db.list_users((command.args or "").strip() or None)
+    if not rows:
+        await message.answer("Никого не нашёл.")
+        return
+    now = datetime.now(timezone.utc)
+    lines = []
+    for r in rows:
+        nick = f"@{r['username']}" if r["username"] else "без ника"
+        prem = r["premium_until"]
+        tail = f"⭐ до {prem:%d.%m.%Y}" if prem and prem > now else "—"
+        lines.append(f"<code>{r['user_id']}</code> · {nick} · {tail}")
+    head = "👥 Найдено:" if command.args else "👥 Последние пользователи:"
+    await message.answer(head + "\n\n" + "\n".join(lines) + "\n\nНажми на ID, чтобы скопировать.")
 
 
 @router.message(Command("revoke"))

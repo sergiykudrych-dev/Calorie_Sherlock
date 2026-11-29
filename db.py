@@ -144,6 +144,22 @@ class Database:
         return await self.pool.fetchval(
             "SELECT user_id FROM users WHERE username = $1", username.lstrip("@").lower())
 
+    async def list_users(self, query: str | None = None, limit: int = 15):
+        """Последние пользователи (или поиск по нику/ID): id, ник, Premium до, когда пришёл."""
+        if query:
+            q = query.lstrip("@").lower()
+            if q.isdigit():
+                return await self.pool.fetch(
+                    "SELECT user_id, username, premium_until, created_at FROM users "
+                    "WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", int(q), limit)
+            like = "%" + q.replace("%", "").replace("_", "\\_") + "%"
+            return await self.pool.fetch(
+                "SELECT user_id, username, premium_until, created_at FROM users "
+                "WHERE username LIKE $1 ORDER BY created_at DESC LIMIT $2", like, limit)
+        return await self.pool.fetch(
+            "SELECT user_id, username, premium_until, created_at FROM users "
+            "ORDER BY created_at DESC LIMIT $1", limit)
+
     async def attach_referral(self, user_id: int, inviter_id: int) -> bool:
         """Привязывает нового человека к пригласившему. Только если он ещё не пользовался ботом."""
         if user_id == inviter_id:
