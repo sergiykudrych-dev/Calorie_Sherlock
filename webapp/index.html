@@ -53,15 +53,15 @@ nav .on{color:var(--acc);font-weight:600}
 const tg=window.Telegram&&Telegram.WebApp;if(tg){tg.ready();tg.expand();}
 const $=s=>document.getElementById(s), f=n=>Number(n).toLocaleString('ru-RU');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const USD=0.013;
+const USD=0.013,TOKEN=new URLSearchParams(location.search).get('t')||'';
 const TABS=[['stats','📈','Статистика'],['users','👥','Люди'],['premium','⭐','Premium'],['links','🔗','Ссылки']];
 let tab='stats',cache={},metric='analyses',uq='',cur=null,tmr;
 
 function toast(t,bad){const e=$('toast');e.textContent=t;e.className='toast on'+(bad?' bad':'');clearTimeout(e._t);e._t=setTimeout(()=>e.className='toast',2600);
  if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred(bad?'error':'success')}
 async function api(a,b={}){
- const r=await fetch('api/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...b,initData:tg?tg.initData:''})});
- if(r.status===403){$('app').innerHTML='<div class="err">'+(tg&&tg.initData?'Нет доступа':'Telegram не передал данные входа.<br>Открой панель командой /admin')+'</div>';$('nav').style.display='none';throw new Error('forbidden')}
+ const r=await fetch('api/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...b,initData:tg?tg.initData:'',token:TOKEN})});
+ if(r.status===403){$('app').innerHTML='<div class="err">'+(TOKEN?'Ссылка устарела.<br>Нажми «🛠 Админ» в боте ещё раз':tg&&tg.initData?'Нет доступа':'Открой панель кнопкой «🛠 Админ» в боте')+'</div>';$('nav').style.display='none';throw new Error('forbidden')}
  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Ошибка');return d}
 async function act(a,b,ok){try{const d=await api(a,b);if(ok)toast(ok);return d}catch(e){if(e.message!=='forbidden')toast(e.message,true);throw e}}
 function copy(t){const done=()=>toast('Скопировано');

@@ -563,3 +563,13 @@ def test_admin_api():
             await db.pool.execute(f"DELETE FROM {t} WHERE user_id = $1", uid)
         await db.close()
     asyncio.run(run())
+
+
+def test_admin_token():
+    from adminauth import make_admin_token, verify_admin_token
+    t = make_admin_token(42, "tok", now=1000)
+    assert verify_admin_token(t, "tok", now=1500) == 42
+    assert verify_admin_token(t, "other", now=1500) is None
+    assert verify_admin_token(t.replace("42.", "43."), "tok", now=1500) is None
+    assert verify_admin_token(t, "tok", now=1000 + 8 * 24 * 3600) is None
+    assert verify_admin_token("мусор", "tok") is None

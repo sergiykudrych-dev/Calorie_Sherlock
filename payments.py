@@ -14,6 +14,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (CallbackQuery, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup,
                            LabeledPrice, Message, PreCheckoutQuery)
 
+from adminauth import make_admin_token
 from common import ref_days
 from config import Config
 from db import Database
@@ -295,7 +296,7 @@ async def cmd_admin(message: Message, state: FSMContext, cfg: Config) -> None:
         if (message.text or "").startswith("/"):   # команда: запасной вариант с кнопкой в сообщении
             await message.answer(text, reply_markup=admin_entry_kb(cfg.web_url))
         else:                                      # кнопка меню: панель и «Назад» внизу, вместо обычного меню
-            await message.answer(text, reply_markup=admin_menu(cfg.web_url))
+            await message.answer(text, reply_markup=admin_menu(cfg.web_url, make_admin_token(message.from_user.id, cfg.bot_token)))
         return
     note = (
         "\n\n⚠️ Мини-приложение выключено: бот не видит адрес сайта. Создай домен в Railway "

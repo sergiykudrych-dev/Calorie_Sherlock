@@ -40,11 +40,11 @@ def main_menu(admin: bool = False) -> ReplyKeyboardMarkup:
     )
 
 
-def admin_menu(web_url: str) -> ReplyKeyboardMarkup:
+def admin_menu(web_url: str, token: str = "") -> ReplyKeyboardMarkup:
     """Нижнее меню админа: кнопка открывает панель, «Назад» возвращает обычное меню."""
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text=BTN_ADMIN_PANEL, style=PRIMARY, web_app=WebAppInfo(url=web_url + "/"))],
+            [KeyboardButton(text=BTN_ADMIN_PANEL, style=PRIMARY, web_app=WebAppInfo(url=web_url + "/" + (f"?t={token}" if token else "")))],
             [KeyboardButton(text=BTN_BACK)],
         ],
         resize_keyboard=True,

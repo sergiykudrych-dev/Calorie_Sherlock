@@ -19,6 +19,7 @@ from urllib.parse import parse_qsl
 
 from aiohttp import web
 
+from adminauth import verify_admin_token
 from config import Config
 from common import REF_DEFAULT_FRIEND, REF_DEFAULT_INVITER, REF_MAX_REWARDS, ref_days, ref_max
 from db import Database
@@ -289,10 +290,12 @@ def build_app(cfg: Config, db: Database, bot=None) -> web.Application:
         except Exception:  # noqa: BLE001
             return web.json_response({"error": "bad request"}, status=400)
         user = verify_init_data(str(body.get("initData", "")), cfg.bot_token)
-        if not user or user.get("id") not in cfg.admin_ids:
+        admin_id = user.get("id") if user else (verify_admin_token(str(body.get("token", "")), cfg.bot_token)
+                                                 if body.get("token") else None)
+        if admin_id is None or admin_id not in cfg.admin_ids:
             return web.json_response({"error": "forbidden"}, status=403)
         try:
-            result = await handler(Ctx(cfg, db, bot, user["id"]), body)
+            result = await handler(Ctx(cfg, db, bot, admin_id), body)
         except ApiError as e:
             return web.json_response({"error": str(e)}, status=400)
         except Exception:  # noqa: BLE001
