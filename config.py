@@ -89,7 +89,7 @@ def load_config() -> Config:
         image_max_side=int(os.getenv("IMAGE_MAX_SIDE", "1024")),
         support_contact=os.getenv("SUPPORT_CONTACT", "").strip(),
         web_url=_web_url(),
-        web_port=int(os.getenv("PORT", "0") or 0) or (8080 if _web_url() else 0),  # 8080 — порт по умолчанию
+        web_port=int(os.getenv("PORT", "0") or 0) or 8080,  # слушаем всегда; 8080 — порт по умолчанию
     )
 
 

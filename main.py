@@ -471,7 +471,11 @@ async def main() -> None:
         BotCommand(command="premium", description="Premium за Telegram Stars"),
         BotCommand(command="help", description="Как пользоваться"),
     ])
-    web_runner = await start_web(cfg, db)
+    try:
+        web_runner = await start_web(cfg, db)
+    except OSError:  # порт занят — бот должен работать и без мини-приложения
+        log.exception("Не удалось запустить веб-сервер")
+        web_runner = None
     await bot.delete_webhook(drop_pending_updates=True)
     log.info("Calorie Sherlock запущен (модель: %s)", cfg.model)
     try:

@@ -67,10 +67,8 @@ def build_app(cfg: Config, db: Database) -> web.Application:
 
 
 async def start_web(cfg: Config, db: Database) -> web.AppRunner | None:
-    if not cfg.web_url or not cfg.web_port:
-        return None
     runner = web.AppRunner(build_app(cfg, db))
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", cfg.web_port).start()
-    log.info("Мини-приложение: %s (порт %s)", cfg.web_url, cfg.web_port)
+    log.info("Веб-сервер слушает порт %s, адрес мини-приложения: %s", cfg.web_port, cfg.web_url or "не задан")
     return runner
