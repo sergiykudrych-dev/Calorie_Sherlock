@@ -23,6 +23,7 @@ from common import can_escalate, check_limit, download_compressed, explain_error
 from db import Database
 from payments import router as payments_router
 from recipe import looks_like_recipe
+from web import start_web
 from recipes import router as recipes_router, run_recipe
 from formatting import (
     HELP, WELCOME, format_bench_stats, format_compare, format_result,
@@ -470,11 +471,14 @@ async def main() -> None:
         BotCommand(command="premium", description="Premium за Telegram Stars"),
         BotCommand(command="help", description="Как пользоваться"),
     ])
+    web_runner = await start_web(cfg, db)
     await bot.delete_webhook(drop_pending_updates=True)
     log.info("Calorie Sherlock запущен (модель: %s)", cfg.model)
     try:
         await dp.start_polling(bot)
     finally:
+        if web_runner:
+            await web_runner.cleanup()
         await db.close()
         await bot.session.close()
 

@@ -1,7 +1,7 @@
 """Кнопки: нижнее меню и inline-кнопки под сообщениями."""
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, WebAppInfo
 
 BTN_PHOTO = "📸 Фото еды"
 BTN_TODAY = "📊 Сегодня"
@@ -92,8 +92,13 @@ def premium_text_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def admin_kb() -> InlineKeyboardMarkup:
+def admin_kb(web_url: str = "") -> InlineKeyboardMarkup:
+    stats_btn = (
+        InlineKeyboardButton(text="📈 Статистика (приложение)", web_app=WebAppInfo(url=web_url + "/"))
+        if web_url else InlineKeyboardButton(text="📈 Статистика", callback_data="adm:stats")
+    )
     return InlineKeyboardMarkup(inline_keyboard=[
+        [stats_btn],
         [InlineKeyboardButton(text="💰 Цены Premium", callback_data="adm:prices"),
          InlineKeyboardButton(text="📝 Тексты меню", callback_data="adm:texts")],
         [InlineKeyboardButton(text="📊 Статистика моделей", callback_data="adm:bench")],

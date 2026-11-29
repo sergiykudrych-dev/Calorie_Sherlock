@@ -370,3 +370,22 @@ def test_price_settings():
         await db.close()
 
     asyncio.run(run())
+
+
+def test_verify_init_data():
+    import hashlib, hmac, json, time
+    from urllib.parse import urlencode
+    from web import verify_init_data
+
+    def sign(uid, age=0, token="123:abc"):
+        d = {"auth_date": str(int(time.time()) - age), "user": json.dumps({"id": uid})}
+        chk = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
+        sec = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+        d["hash"] = hmac.new(sec, chk.encode(), hashlib.sha256).hexdigest()
+        return urlencode(d)
+
+    assert verify_init_data(sign(5), "123:abc") == {"id": 5}
+    assert verify_init_data(sign(5, token="9:x"), "123:abc") is None
+    assert verify_init_data(sign(5, age=100000), "123:abc") is None
+    assert verify_init_data(sign(5).replace("%22id%22%3A+5", "%22id%22%3A+6"), "123:abc") is None
+    assert verify_init_data("", "123:abc") is None

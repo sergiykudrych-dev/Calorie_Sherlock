@@ -14,7 +14,7 @@ from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 
 from config import Config
 from db import Database
-from formatting import esc, format_bench_stats
+from formatting import esc, format_bench_stats, format_stats
 from keyboards import BTN_ADMIN, BTN_PREMIUM, admin_kb, MENU_BUTTONS, premium_kb, premium_text_kb, prices_kb
 from premium import (
     DEFAULT_PLANS, MAX_STARS, MIN_STARS, default_plan, get_plan, make_payload, parse_payload,
@@ -263,6 +263,8 @@ ADMIN_PANEL = (
     "/premiumtext — тексты меню Premium\n"
     "/grant &lt;user_id&gt; &lt;дней&gt; — выдать Premium бесплатно\n"
     "/refund &lt;номер платежа&gt; — вернуть звёзды\n\n"
+    "<b>Статистика</b>\n"
+    "/stats — пользователи, разборы, доход (текстом)\n\n"
     "<b>Модели</b>\n"
     "/compare 650 — фото с такой подписью (650 = верные ккал) прогоняется через все модели\n"
     "/benchstats — итоги сравнения\n"
@@ -277,7 +279,16 @@ async def cmd_admin(message: Message, state: FSMContext, cfg: Config) -> None:
     if message.from_user.id not in cfg.admin_ids:
         await message.answer(ADMIN_ONLY)
         return
-    await message.answer(ADMIN_PANEL, reply_markup=admin_kb())
+    await message.answer(ADMIN_PANEL, reply_markup=admin_kb(cfg.web_url))
+
+
+@router.message(Command("stats"))
+async def cmd_stats(message: Message, state: FSMContext, db: Database, cfg: Config) -> None:
+    await state.clear()
+    if message.from_user.id not in cfg.admin_ids:
+        await message.answer(ADMIN_ONLY)
+        return
+    await message.answer(format_stats(await db.stats(cfg.timezone)))
 
 
 @router.callback_query(F.data.startswith("adm:"))
@@ -287,7 +298,9 @@ async def cb_admin(cb: CallbackQuery, state: FSMContext, db: Database, cfg: Conf
         return
     await state.clear()
     what = cb.data.split(":", 1)[1]
-    if what == "prices":
+    if what == "stats":
+        await cb.message.answer(format_stats(await db.stats(cfg.timezone)))
+    elif what == "prices":
         await send_prices(cb.message, db)
     elif what == "texts":
         await cb.message.answer(

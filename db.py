@@ -304,6 +304,45 @@ class Database:
                 return True
 
     # --- настройки (цены Premium, правятся админом в боте) ---
+    async def stats(self, tz: str, days: int = 14) -> dict[str, Any]:
+        """Сводка для админа. Разборы считаем по usage (таблица analyses чистится через 30 дней)."""
+        p = self.pool
+        today = await p.fetchval("SELECT (now() AT TIME ZONE $1)::date", tz)
+        one = lambda q, *a: p.fetchrow(q, *a)
+        users = await one(
+            "SELECT count(*) total, "
+            "count(*) FILTER (WHERE created_at > now() - interval '24 hours') d1, "
+            "count(*) FILTER (WHERE created_at > now() - interval '7 days') d7, "
+            "count(*) FILTER (WHERE premium_until > now()) premium FROM users")
+        use = await one(
+            "SELECT coalesce(sum(count) FILTER (WHERE day = $1), 0) a_today, "
+            "coalesce(sum(count) FILTER (WHERE day > $1 - 7), 0) a_7, "
+            "coalesce(sum(count) FILTER (WHERE day > $1 - 30), 0) a_30, "
+            "count(DISTINCT user_id) FILTER (WHERE day = $1) u_today, "
+            "count(DISTINCT user_id) FILTER (WHERE day > $1 - 7) u_7, "
+            "count(DISTINCT user_id) FILTER (WHERE day > $1 - 30) u_30 FROM usage", today)
+        pay = await one(
+            "SELECT count(*) n, coalesce(sum(stars), 0) stars, "
+            "coalesce(sum(stars) FILTER (WHERE created_at > now() - interval '7 days'), 0) stars_7, "
+            "coalesce(sum(stars) FILTER (WHERE created_at > now() - interval '30 days'), 0) stars_30, "
+            "count(*) FILTER (WHERE created_at > now() - interval '30 days') n_30 FROM payments")
+        plans = await p.fetch("SELECT plan, count(*) n, sum(stars) stars FROM payments GROUP BY plan ORDER BY n DESC")
+        series = await p.fetch(
+            "SELECT g::date AS day, "
+            "coalesce((SELECT sum(count) FROM usage u WHERE u.day = g::date), 0) AS analyses, "
+            "(SELECT count(DISTINCT user_id) FROM usage u WHERE u.day = g::date) AS active, "
+            "(SELECT count(*) FROM users s WHERE (s.created_at AT TIME ZONE $1)::date = g::date) AS new_users, "
+            "coalesce((SELECT sum(stars) FROM payments y WHERE (y.created_at AT TIME ZONE $1)::date = g::date), 0) AS stars "
+            "FROM generate_series($2::date - ($3::int - 1), $2::date, interval '1 day') g ORDER BY 1",
+            tz, today, days)
+        return {
+            "users": dict(users), "usage": {k: int(v) for k, v in dict(use).items()},
+            "payments": {k: int(v) for k, v in dict(pay).items()},
+            "plans": [{"plan": r["plan"], "n": int(r["n"]), "stars": int(r["stars"])} for r in plans],
+            "series": [{"day": r["day"].isoformat(), **{k: int(r[k]) for k in ("analyses", "active", "new_users", "stars")}}
+                       for r in series],
+        }
+
     async def get_setting(self, key: str) -> str | None:
         return await self.pool.fetchval("SELECT value FROM settings WHERE key = $1", key)
 

@@ -37,6 +37,16 @@ class Config:
     timezone: str
     image_max_side: int
     support_contact: str
+    web_url: str = ""      # публичный https-адрес мини-приложения, пусто = выключено
+    web_port: int = 0
+
+
+def _web_url() -> str:
+    """Адрес мини-приложения: WEB_URL или домен Railway (Settings → Networking → Generate Domain)."""
+    url = os.getenv("WEB_URL", "").strip().rstrip("/")
+    if not url and os.getenv("RAILWAY_PUBLIC_DOMAIN"):
+        url = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"].strip()
+    return url if url.startswith("https://") else ""
 
 
 def load_config() -> Config:
@@ -78,6 +88,8 @@ def load_config() -> Config:
         timezone=os.getenv("TZ_NAME", "UTC"),
         image_max_side=int(os.getenv("IMAGE_MAX_SIDE", "1024")),
         support_contact=os.getenv("SUPPORT_CONTACT", "").strip(),
+        web_url=_web_url(),
+        web_port=int(os.getenv("PORT", "0") or 0),
     )
 
 

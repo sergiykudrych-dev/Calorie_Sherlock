@@ -199,3 +199,21 @@ def format_recipe(r: dict) -> str:
     if r.get("comment"):
         lines.append(f"💬 <i>{esc(r['comment'])}</i>")
     return "\n".join(lines)
+
+
+def format_stats(s: dict) -> str:
+    u, a, p = s["users"], s["usage"], s["payments"]
+    names = {"m1": "1 месяц", "m3": "3 месяца", "y1": "Год"}
+    lines = [
+        "📈 <b>Статистика</b>", "",
+        f"👥 Пользователей: <b>{u['total']}</b> (+{u['d1']} за сутки, +{u['d7']} за 7 дней)",
+        f"🔥 Активны: сегодня <b>{a['u_today']}</b> · 7 дней {a['u_7']} · 30 дней {a['u_30']}",
+        f"⭐ Premium сейчас: <b>{u['premium']}</b>",
+        f"🍽 Разборов: сегодня <b>{a['a_today']}</b> · 7 дней {a['a_7']} · 30 дней {a['a_30']}", "",
+        f"💰 Доход за 30 дней: <b>{p['stars_30']} ⭐</b> (≈ ${p['stars_30'] * 0.013:.2f}), оплат {p['n_30']}",
+        f"💰 За всё время: <b>{p['stars']} ⭐</b> (≈ ${p['stars'] * 0.013:.2f}), оплат {p['n']}",
+    ]
+    for x in s["plans"]:
+        lines.append(f"   • {names.get(x['plan'], x['plan'])}: {x['n']} шт · {x['stars']} ⭐")
+    lines += ["", "Доллары примерные: ≈ $0,013 за звезду."]
+    return "\n".join(lines)

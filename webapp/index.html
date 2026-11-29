@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Calorie Sherlock — статистика</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--sec:var(--tg-theme-secondary-bg-color,#f2f3f5);--tx:var(--tg-theme-text-color,#111);
+--hint:var(--tg-theme-hint-color,#8a8f98);--acc:var(--tg-theme-button-color,#2f80ed);--ok:#2fa866}
+*{box-sizing:border-box}body{margin:0;background:var(--sec);color:var(--tx);font:15px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:12px 12px 28px}
+h1{font-size:19px;margin:4px 4px 12px}h2{font-size:13px;font-weight:600;color:var(--hint);text-transform:uppercase;letter-spacing:.04em;margin:18px 6px 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.card{background:var(--bg);border-radius:14px;padding:12px 14px}
+.n{font-size:26px;font-weight:700;line-height:1.1}.l{color:var(--hint);font-size:12.5px;margin-top:2px}.s{color:var(--hint);font-size:12px;margin-top:6px}
+.row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--sec)}.row:last-child{border:0}
+.chart{display:flex;align-items:flex-end;gap:4px;height:92px;margin-top:8px}.bar{flex:1;background:var(--acc);border-radius:4px 4px 0 0;min-height:2px;opacity:.9}
+.bar.z{opacity:.25}.axis{display:flex;gap:4px;margin-top:4px;color:var(--hint);font-size:10px}.axis span{flex:1;text-align:center}
+.tabs{display:flex;gap:6px;margin:6px 0}.tab{flex:1;text-align:center;padding:7px;border-radius:10px;background:var(--bg);color:var(--hint);font-size:13px}
+.tab.on{background:var(--acc);color:var(--tg-theme-button-text-color,#fff)}.err{padding:30px 14px;text-align:center;color:var(--hint)}
+</style></head><body>
+<h1>🕵️ Calorie Sherlock</h1>
+<div id="app"><div class="err">Загрузка…</div></div>
+<script>
+const tg=window.Telegram&&Telegram.WebApp;if(tg){tg.ready();tg.expand();}
+const USD=0.013, f=n=>Number(n).toLocaleString('ru-RU'), $=s=>document.getElementById(s);
+let data,metric='analyses';
+const names={analyses:'Разборы',active:'Активные',new_users:'Новые',stars:'Звёзды ⭐'};
+function card(n,l,s){return `<div class="card"><div class="n">${n}</div><div class="l">${l}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
+function render(){
+ const d=data,u=d.users,a=d.usage,p=d.payments,s=d.series,max=Math.max(1,...s.map(x=>x[metric]));
+ const planName={m1:'1 месяц',m3:'3 месяца',y1:'Год'};
+ $('app').innerHTML=`
+ <h2>Пользователи</h2><div class="grid">
+ ${card(f(u.total),'всего',`+${f(u.d1)} за сутки · +${f(u.d7)} за 7 дней`)}
+ ${card(f(a.u_today),'активны сегодня',`${f(a.u_7)} за 7 дней · ${f(a.u_30)} за 30`)}
+ ${card(f(u.premium),'Premium сейчас',u.total?Math.round(100*u.premium/u.total)+'% от всех':'')}
+ ${card(f(a.a_today),'разборов сегодня',`${f(a.a_7)} за 7 дней · ${f(a.a_30)} за 30`)}</div>
+ <h2>Доход</h2><div class="grid">
+ ${card(f(p.stars_30)+' ⭐','за 30 дней','≈ $'+(p.stars_30*USD).toFixed(2)+' · '+f(p.n_30)+' оплат')}
+ ${card(f(p.stars)+' ⭐','за всё время','≈ $'+(p.stars*USD).toFixed(2)+' · '+f(p.n)+' оплат')}</div>
+ <div class="card" style="margin-top:8px"><div class="l">Оценка в долларах примерная (≈ $0.013 за звезду).</div>
+ ${d.plans.map(x=>`<div class="row"><span>${planName[x.plan]||x.plan}</span><span>${x.n} шт · ${f(x.stars)} ⭐</span></div>`).join('')||'<div class="s">Оплат пока нет</div>'}</div>
+ <h2>14 дней</h2><div class="tabs">${Object.keys(names).map(k=>`<div class="tab ${k==metric?'on':''}" onclick="metric='${k}';render()">${names[k]}</div>`).join('')}</div>
+ <div class="card"><div class="l">${names[metric]} по дням · максимум ${f(max)}</div>
+ <div class="chart">${s.map(x=>`<div class="bar ${x[metric]?'':'z'}" style="height:${Math.max(2,100*x[metric]/max)}%" title="${x.day}: ${x[metric]}"></div>`).join('')}</div>
+ <div class="axis">${s.map(x=>`<span>${x.day.slice(8)}</span>`).join('')}</div></div>
+ <div class="s" style="text-align:center;margin-top:14px"><a href="#" onclick="load();return false" style="color:var(--acc)">Обновить</a></div>`;
+}
+async function load(){
+ try{const r=await fetch('api/stats',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg?tg.initData:''})});
+  if(r.status===403){$('app').innerHTML='<div class="err">Нет доступа</div>';return}
+  if(!r.ok)throw 0;data=await r.json();render()}
+ catch(e){$('app').innerHTML='<div class="err">Не удалось загрузить статистику</div>'}
+}
+load();
+</script></body></html>
