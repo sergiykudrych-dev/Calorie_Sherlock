@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>Calorie Sherlock — админ</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
@@ -8,6 +8,7 @@
 --hint:var(--tg-theme-hint-color,#8a8f98);--acc:var(--tg-theme-button-color,#2f80ed);--accx:var(--tg-theme-button-text-color,#fff);
 --ok:#2fa866;--bad:#e5484d;--line:color-mix(in srgb,var(--hint) 22%,transparent)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{max-width:100%;overflow-x:hidden}
 body{margin:0;background:var(--sec);color:var(--tx);font:15px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:10px 12px 96px}
 h1{font-size:20px;margin:6px 4px 2px}.sub{color:var(--hint);font-size:13px;margin:0 4px 12px}
 h2{font-size:12.5px;font-weight:600;color:var(--hint);text-transform:uppercase;letter-spacing:.05em;margin:20px 6px 8px}
@@ -20,14 +21,14 @@ h2{font-size:12.5px;font-weight:600;color:var(--hint);text-transform:uppercase;l
 .bar.z{opacity:.25}.axis{display:flex;gap:4px;margin-top:4px;color:var(--hint);font-size:10px}.axis span{flex:1;text-align:center}
 .seg{display:flex;gap:6px;margin:6px 0 8px;overflow-x:auto}.seg div{flex:1;white-space:nowrap;text-align:center;padding:8px 10px;border-radius:11px;background:var(--bg);color:var(--hint);font-size:13px}
 .seg .on{background:var(--acc);color:var(--accx)}
-input,textarea{width:100%;background:var(--sec);color:var(--tx);border:1.5px solid transparent;border-radius:11px;padding:10px 12px;font:inherit;outline:none}
+input,textarea{width:100%;min-width:0;background:var(--sec);color:var(--tx);border:1.5px solid transparent;border-radius:11px;padding:10px 12px;font:inherit;font-size:16px;outline:none}
 input:focus,textarea:focus{border-color:var(--acc)}textarea{min-height:92px;resize:vertical}
 .srch{display:flex;gap:8px;align-items:center;background:var(--bg);border-radius:14px;padding:4px 6px 4px 12px}.srch input{background:none;padding:9px 4px}
 .btn{border:0;border-radius:11px;padding:10px 14px;font:inherit;font-weight:600;background:var(--sec);color:var(--tx)}
 .btn.p{background:var(--acc);color:var(--accx)}.btn.g{background:var(--ok);color:#fff}.btn.r{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
 .btn.sm{padding:7px 11px;font-size:13px}.btn:active{opacity:.7}.btn[disabled]{opacity:.5}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.btns .btn{flex:1;white-space:nowrap}
-.fl{display:flex;gap:8px;align-items:center}.fl>*{flex:1}.fl .btn{flex:0 0 auto}
+.fl{display:flex;gap:8px;align-items:center}.fl>*{flex:1;min-width:0}.fl .btn{flex:0 0 auto}
 label{display:block;color:var(--hint);font-size:12.5px;margin:10px 2px 5px}
 .badge{font-size:12px;padding:3px 8px;border-radius:20px;background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);white-space:nowrap;font-weight:600}
 .badge.n0{background:var(--sec);color:var(--hint)}
@@ -170,7 +171,7 @@ function rLinks(){
  $('app').innerHTML=`
  <h2>📣 Рекламные ссылки</h2><div class="card">
  <div class="mut" style="margin-bottom:6px">Отдельная ссылка на каждую рекламу — видно, сколько людей пришло, попробовало и купило.</div>
- <div class="fl"><input id="ad_tag" placeholder="Название: tiktok1" autocapitalize="off"><input id="ad_bonus" type="number" inputmode="numeric" placeholder="Бонус, дн." style="max-width:110px"></div>
+ <div class="fl"><input id="ad_tag" placeholder="Название: tiktok1" autocapitalize="off"><input id="ad_bonus" type="number" inputmode="numeric" placeholder="Бонус, дн." style="flex:0 0 110px"></div>
  <div class="btns"><button class="btn p" onclick="mkAd()">Создать рекламную ссылку</button></div>
  <div class="note">Бонус-дни необязательны: если указать, пришедший получит бесплатный Premium.</div></div>
  ${a.ads.map(x=>`<div class="card"><div class="row" style="padding-top:0"><div class="t"><b>${esc(x.tag)}</b>${x.bonus?` <span class="badge">+${x.bonus} дн.</span>`:''}</div>
